@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.10"
+APP_VERSION = "1.11"
 APP_DATE = "20 Nov 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -901,8 +901,12 @@ def page_home():
     st.markdown('<div class="kt-act">' + box("sell", "remove_shopping_cart", "Sell", to_sell)
                 + box("buy", "add_shopping_cart", "Buy", to_buy) + '</div>', unsafe_allow_html=True)
 
-    prices_ready = not (today == month_end and (dd is None or dd < today))
-    if in_window and not prices_ready:
+    after_close = now.hour * 60 + now.minute >= 15 * 60 + 30
+    prices_ready = not (today == month_end and (dd is None or dd < today or not after_close))
+    if in_window and today == month_end and not after_close:
+        status("info", "schedule", "Recording opens at <b>3:30 pm today</b>, after the market closes. "
+               "Before that the prices are still moving and the list can change.")
+    elif in_window and not prices_ready:
         status("bad", "hourglass_top", f"Today's closing prices are not in yet (latest: "
                f"{dd.strftime('%d %b') if dd else 'none'}). Yahoo usually adds them by the evening. "
                "Tap Refresh on the Scanner page later, then record.")
@@ -1122,6 +1126,17 @@ def page_paper():
                         t["Status"], t["Exit date"], t["Exit ₹"] = "Closed", str(today), round(px, 2)
                         t["P/L (₹)"] = round((px - t["Entry ₹"]) * t["Qty"], 2)
                         st.rerun()
+
+        with st.expander("Remove an entry added by mistake"):
+            st.caption("This deletes the entry completely (no profit or loss is booked). "
+                       "Use it only for entries that should never have been recorded.")
+            labels_rm = {t["ID"]: f"#{t['ID']} {t['Symbol']} × {t['Qty']} @ ₹{t['Entry ₹']} ({t['Date']})" for t in open_trades}
+            rm_ids = st.multiselect("Entries to remove", list(labels_rm.keys()), format_func=lambda x: labels_rm[x])
+            sure = st.checkbox("Yes, remove the selected entries")
+            if st.button("Remove", width="stretch", icon=":material/delete:", disabled=not (rm_ids and sure)):
+                st.session_state.paper = [t for t in paper if t["ID"] not in set(rm_ids)]
+                st.toast(f"{len(rm_ids)} entr{'y' if len(rm_ids) == 1 else 'ies'} removed")
+                st.rerun()
 
     with st.form("add_paper", clear_on_submit=True):
         st.markdown("**Add a position**")
