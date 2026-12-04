@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.14"
+APP_VERSION = "1.15"
 APP_DATE = "4 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -598,6 +598,11 @@ header[data-testid="stHeader"] {{ background:#F6F7FB; }}
     box-shadow:0 1px 3px rgba(15,23,42,.08) !important; }}
 .st-key-navbox button[kind="primary"] p, .st-key-navbox button[data-testid="stBaseButton-primary"] p {{
     font-weight:700; color:var(--acc) !important; }}
+
+/* Chart timeframe buttons: all seven on one line on phones */
+.st-key-chart_tf div:has(> button) {{ display:flex !important; flex-wrap:nowrap !important; width:100%; }}
+.st-key-chart_tf button {{ flex:1 1 0 !important; min-width:0 !important; padding:6px 2px !important; }}
+.st-key-chart_tf button p {{ font-size:13.5px !important; white-space:nowrap; }}
 
 /* Tiles */
 .kt-grid {{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:4px 0 14px; }}
