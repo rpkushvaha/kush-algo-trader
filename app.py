@@ -13,7 +13,7 @@ except ImportError:
 
 IST = ZoneInfo("Asia/Kolkata")
 APP_VERSION = "1.12"
-APP_DATE = "20 Nov 2026"
+APP_DATE = "4 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
 DEFAULT_SYMBOLS = (
