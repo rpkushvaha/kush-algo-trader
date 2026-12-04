@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.15"
+APP_VERSION = "1.16"
 APP_DATE = "4 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -599,10 +599,22 @@ header[data-testid="stHeader"] {{ background:#F6F7FB; }}
 .st-key-navbox button[kind="primary"] p, .st-key-navbox button[data-testid="stBaseButton-primary"] p {{
     font-weight:700; color:var(--acc) !important; }}
 
-/* Chart timeframe buttons: all seven on one line on phones */
-.st-key-chart_tf div:has(> button) {{ display:flex !important; flex-wrap:nowrap !important; width:100%; }}
-.st-key-chart_tf button {{ flex:1 1 0 !important; min-width:0 !important; padding:6px 2px !important; }}
-.st-key-chart_tf button p {{ font-size:13.5px !important; white-space:nowrap; }}
+/* Chart timeframe buttons: two full-width rows, same look as the page tabs */
+.st-key-tfbox {{ background:#ECEFF4; border-radius:14px; padding:5px; gap:5px !important; }}
+.st-key-tfbox [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap !important; gap:5px !important; }}
+.st-key-tfbox [data-testid="stColumn"], .st-key-tfbox [data-testid="column"] {{
+    min-width:0 !important; width:auto !important; flex:1 1 0 !important; }}
+.st-key-tfbox button {{ width:100%; min-height:40px; padding:4px 2px !important; border-radius:10px !important;
+    background:transparent !important; border:1.5px solid transparent !important; color:#475569 !important;
+    box-shadow:none !important; }}
+.st-key-tfbox button p {{ font-size:14px !important; font-weight:600; white-space:nowrap; }}
+.st-key-tfbox button[kind="primary"], .st-key-tfbox button[data-testid="stBaseButton-primary"] {{
+    background:#fff !important; border-color:var(--acc) !important; box-shadow:0 1px 3px rgba(15,23,42,.08) !important; }}
+.st-key-tfbox button[kind="primary"] p, .st-key-tfbox button[data-testid="stBaseButton-primary"] p {{
+    color:var(--acc) !important; font-weight:700; }}
+/* Chart from edge to edge of the phone screen */
+@media (max-width: 640px) {{ .st-key-chartbox {{ margin-left:-1rem !important; margin-right:-1rem !important;
+    width:calc(100% + 2rem) !important; }} }}
 
 /* Tiles */
 .kt-grid {{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:4px 0 14px; }}
@@ -1379,10 +1391,17 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
  .tag{display:inline-block;margin-right:8px} .sub{position:absolute;left:8px;top:4px;z-index:5;font-size:11px;color:#8B949E}
  .sep{height:1px;background:#1B2230}
  .err{padding:24px;font-size:13px;color:#EF5350}
+ .fs{position:absolute;right:62px;top:6px;z-index:6;width:34px;height:34px;border-radius:9px;border:1px solid #2D3646;
+     background:rgba(20,26,37,.9);color:#C9D1D9;font-size:19px;line-height:30px;text-align:center;padding:0;cursor:pointer}
+ .wrap:fullscreen{height:100vh;display:flex;flex-direction:column;border-radius:0}
+ .wrap:fullscreen #main{flex:1 1 auto;height:auto !important}
+ .wrap:-webkit-full-screen{height:100vh;display:flex;flex-direction:column;border-radius:0}
+ .wrap:-webkit-full-screen #main{flex:1 1 auto;height:auto !important}
 </style></head><body><div class="wrap" id="wrap">
- <div class="pane" id="main" style="height:__MAINH__px"><div class="legend" id="lg"></div></div>
- <div class="sep" id="s1"></div><div class="pane" id="rsi" style="height:120px"><div class="sub">RSI 14</div></div>
- <div class="sep" id="s2"></div><div class="pane" id="macd" style="height:130px"><div class="sub">MACD 12, 26, 9</div></div>
+ <div class="pane" id="main" style="height:__MAINH__px"><div class="legend" id="lg"></div>
+   <button class="fs" id="fs" title="Full screen" style="display:none">⛶</button></div>
+ <div class="sep" id="s1"></div><div class="pane" id="rsi" style="height:140px"><div class="sub">RSI 14</div></div>
+ <div class="sep" id="s2"></div><div class="pane" id="macd" style="height:150px"><div class="sub">MACD 12, 26, 9</div></div>
 </div>
 <script>
 (function(){
@@ -1449,6 +1468,25 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
    if (extra && extra.length) h += '<br>' + extra.map(([t, v, c]) => `<span class="tag" style="color:${c}">${t} ${fmt(v)}</span>`).join('');
    lg.innerHTML = h;
  };
+ // full screen (only when the browser allows it inside the app frame)
+ const wrap = document.getElementById('wrap'), fsb = document.getElementById('fs');
+ const canFs = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+ if (canFs) {
+   fsb.style.display = 'block';
+   fsb.addEventListener('click', async () => {
+     const on = document.fullscreenElement || document.webkitFullscreenElement;
+     try {
+       if (on) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+       else {
+         await (wrap.requestFullscreen || wrap.webkitRequestFullscreen).call(wrap);
+         try { await screen.orientation.lock('landscape'); } catch (e) { /* not supported */ }
+       }
+     } catch (e) { fsb.style.display = 'none'; }
+   });
+   const onFs = () => { const on = document.fullscreenElement || document.webkitFullscreenElement; fsb.textContent = on ? '✕' : '⛶';
+     if (!on) { try { screen.orientation.unlock(); } catch (e) {} } };
+   document.addEventListener('fullscreenchange', onFs); document.addEventListener('webkitfullscreenchange', onFs);
+ }
  const lastExtra = () => lines.map(([t, s, c]) => { const d = s.data(); for (let i = d.length - 1; i >= 0; i--) if (d[i].value != null) return [t, d[i].value, c]; return [t, null, c]; });
  showBar(D.candles[n - 1], lastExtra());
  main.subscribeCrosshairMove((p) => {
@@ -1464,7 +1502,7 @@ def render_chart(payload, main_h=360):
     import streamlit.components.v1 as components
     html = (CHART_HTML.replace("__LWC__", LWC_URL).replace("__MAINH__", str(main_h))
             .replace("__DATA__", json.dumps(payload, separators=(",", ":"))))
-    h = main_h + (121 if payload["show"]["RSI"] else 0) + (131 if payload["show"]["MACD"] else 0) + 4
+    h = main_h + (141 if payload["show"]["RSI"] else 0) + (151 if payload["show"]["MACD"] else 0) + 4
     components.html(html, height=h, scrolling=False)
     return html
 
@@ -1480,8 +1518,18 @@ def page_stock():
     yf_sym = "^NSEI" if sym.startswith("NIFTY 50") else to_yf(sym)
     disp = "NIFTY 50" if yf_sym == "^NSEI" else short_name(yf_sym)
 
-    tf = st.segmented_control("Timeframe", list(CHART_TF.keys()), default="1D", key="chart_tf",
-                              label_visibility="collapsed") or "1D"
+    if st.session_state.get("chart_tf") not in CHART_TF:
+        st.session_state["chart_tf"] = "1D"
+
+    def _set_tf(v):
+        st.session_state["chart_tf"] = v
+
+    with st.container(key="tfbox"):
+        for row in (["5m", "15m", "30m", "1h"], ["1D", "1W", "1M"]):
+            for col, lab in zip(st.columns(len(row)), row):
+                col.button(lab, key=f"tf_{lab}", width="stretch", on_click=_set_tf, args=(lab,),
+                           type="primary" if st.session_state["chart_tf"] == lab else "secondary")
+    tf = st.session_state["chart_tf"]
     interval, period, intraday = CHART_TF[tf]
     st.caption(("Intraday view · " if intraday else "Swing view · ") +
                {"5m": "last 30 days", "15m": "last 60 days", "30m": "last 60 days", "1h": "last 1 year",
@@ -1511,7 +1559,10 @@ def page_stock():
     if "VWAP" in show and not intraday:
         st.caption("VWAP is shown only on intraday timeframes (5m, 15m, 30m, 1h).")
 
-    render_chart(chart_payload(chart_indicators(raw, intraday), intraday, show))
+    big = st.toggle("Bigger chart", key="chart_big")
+    with st.container(key="chartbox"):
+        render_chart(chart_payload(chart_indicators(raw, intraday), intraday, show), main_h=620 if big else 460)
+    st.caption("Tip: tap ⛶ on the chart for full screen; turn the phone sideways for a wider view.")
 
     # Strategy C card
     if yf_sym != "^NSEI":
