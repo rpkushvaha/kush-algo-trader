@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.13"
+APP_VERSION = "1.14"
 APP_DATE = "4 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1281,8 +1281,8 @@ def page_paper():
 
 # ================================ CHART (Stock page) ================================
 CHART_TF = {  # label: (yahoo interval, period, intraday?)
-    "5m": ("5m", "30d", True), "15m": ("15m", "60d", True), "1h": ("60m", "1y", True),
-    "1D": ("1d", "2y", False), "1W": ("1wk", "10y", False),
+    "5m": ("5m", "30d", True), "15m": ("15m", "60d", True), "30m": ("30m", "60d", True), "1h": ("60m", "1y", True),
+    "1D": ("1d", "2y", False), "1W": ("1wk", "10y", False), "1M": ("1mo", "max", False),
 }
 CHART_IND = ["EMA 20", "EMA 50", "EMA 200", "VWAP", "Volume", "RSI", "MACD"]
 LWC_URL = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"
@@ -1479,8 +1479,8 @@ def page_stock():
                               label_visibility="collapsed") or "1D"
     interval, period, intraday = CHART_TF[tf]
     st.caption(("Intraday view · " if intraday else "Swing view · ") +
-               {"5m": "last 30 days", "15m": "last 60 days", "1h": "last 1 year", "1D": "last 2 years",
-                "1W": "last 10 years"}[tf] + " · Yahoo data, may be delayed")
+               {"5m": "last 30 days", "15m": "last 60 days", "30m": "last 60 days", "1h": "last 1 year",
+                "1D": "last 2 years", "1W": "last 10 years", "1M": "full history"}[tf] + " · Yahoo data, may be delayed")
     show = st.pills("Indicators", CHART_IND, selection_mode="multi", default=["EMA 20", "EMA 50", "Volume"],
                     key="chart_ind", label_visibility="collapsed") or []
 
@@ -1504,7 +1504,7 @@ def page_stock():
                 f'{"+" if chg >= 0 else "−"}{abs(chg):,.2f} ({pct:+.2f}%)</span></div>'
                 f'<div class="kt-subt">Last candle: {stamp}</div></div>', unsafe_allow_html=True)
     if "VWAP" in show and not intraday:
-        st.caption("VWAP is shown only on intraday timeframes (5m, 15m, 1h).")
+        st.caption("VWAP is shown only on intraday timeframes (5m, 15m, 30m, 1h).")
 
     render_chart(chart_payload(chart_indicators(raw, intraday), intraday, show))
 
