@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.16"
+APP_VERSION = "1.17"
 APP_DATE = "4 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -599,22 +599,19 @@ header[data-testid="stHeader"] {{ background:#F6F7FB; }}
 .st-key-navbox button[kind="primary"] p, .st-key-navbox button[data-testid="stBaseButton-primary"] p {{
     font-weight:700; color:var(--acc) !important; }}
 
-/* Chart timeframe buttons: two full-width rows, same look as the page tabs */
-.st-key-tfbox {{ background:#ECEFF4; border-radius:14px; padding:5px; gap:5px !important; }}
-.st-key-tfbox [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap !important; gap:5px !important; }}
+/* Chart timeframe buttons: two full-width rows of real buttons */
+.st-key-tfbox {{ gap:7px !important; }}
+.st-key-tfbox [data-testid="stHorizontalBlock"] {{ flex-wrap:nowrap !important; gap:7px !important; }}
 .st-key-tfbox [data-testid="stColumn"], .st-key-tfbox [data-testid="column"] {{
     min-width:0 !important; width:auto !important; flex:1 1 0 !important; }}
-.st-key-tfbox button {{ width:100%; min-height:40px; padding:4px 2px !important; border-radius:10px !important;
-    background:transparent !important; border:1.5px solid transparent !important; color:#475569 !important;
-    box-shadow:none !important; }}
+.st-key-tfbox button {{ width:100%; min-height:42px; padding:4px 2px !important; border-radius:10px !important;
+    background:#fff !important; border:1.5px solid #CBD5E1 !important; color:#334155 !important;
+    box-shadow:0 1px 2px rgba(15,23,42,.06) !important; }}
 .st-key-tfbox button p {{ font-size:14px !important; font-weight:600; white-space:nowrap; }}
 .st-key-tfbox button[kind="primary"], .st-key-tfbox button[data-testid="stBaseButton-primary"] {{
-    background:#fff !important; border-color:var(--acc) !important; box-shadow:0 1px 3px rgba(15,23,42,.08) !important; }}
+    background:var(--acc) !important; border-color:var(--acc) !important; }}
 .st-key-tfbox button[kind="primary"] p, .st-key-tfbox button[data-testid="stBaseButton-primary"] p {{
-    color:var(--acc) !important; font-weight:700; }}
-/* Chart from edge to edge of the phone screen */
-@media (max-width: 640px) {{ .st-key-chartbox {{ margin-left:-1rem !important; margin-right:-1rem !important;
-    width:calc(100% + 2rem) !important; }} }}
+    color:#fff !important; font-weight:700; }}
 
 /* Tiles */
 .kt-grid {{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:4px 0 14px; }}
@@ -1385,7 +1382,7 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
  html,body{margin:0;padding:0;background:#0B0F17;font-family:Inter,system-ui,sans-serif;color:#C9D1D9;overflow:hidden}
  .wrap{border-radius:14px;overflow:hidden;background:#0B0F17}
  .pane{position:relative;width:100%}
- .legend{position:absolute;left:8px;top:6px;z-index:5;font-size:11.5px;line-height:1.5;pointer-events:none;
+ .legend{position:absolute;left:8px;top:6px;z-index:5;max-width:calc(100% - 150px);font-size:11.5px;line-height:1.5;pointer-events:none;
          background:rgba(11,15,23,.72);padding:2px 6px;border-radius:6px}
  .legend b{color:#E6EDF3;font-weight:600} .up{color:#26A69A} .dn{color:#EF5350}
  .tag{display:inline-block;margin-right:8px} .sub{position:absolute;left:8px;top:4px;z-index:5;font-size:11px;color:#8B949E}
@@ -1393,12 +1390,15 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
  .err{padding:24px;font-size:13px;color:#EF5350}
  .fs{position:absolute;right:62px;top:6px;z-index:6;width:34px;height:34px;border-radius:9px;border:1px solid #2D3646;
      background:rgba(20,26,37,.9);color:#C9D1D9;font-size:19px;line-height:30px;text-align:center;padding:0;cursor:pointer}
+ .rz{position:absolute;right:102px;top:6px;z-index:6;height:34px;border-radius:9px;border:1px solid #2D3646;
+     background:rgba(20,26,37,.9);color:#C9D1D9;font-size:12px;padding:0 9px;cursor:pointer;display:none}
  .wrap:fullscreen{height:100vh;display:flex;flex-direction:column;border-radius:0}
  .wrap:fullscreen #main{flex:1 1 auto;height:auto !important}
  .wrap:-webkit-full-screen{height:100vh;display:flex;flex-direction:column;border-radius:0}
  .wrap:-webkit-full-screen #main{flex:1 1 auto;height:auto !important}
 </style></head><body><div class="wrap" id="wrap">
  <div class="pane" id="main" style="height:__MAINH__px"><div class="legend" id="lg"></div>
+   <button class="rz" id="rz">Reset</button>
    <button class="fs" id="fs" title="Full screen" style="display:none">⛶</button></div>
  <div class="sep" id="s1"></div><div class="pane" id="rsi" style="height:140px"><div class="sub">RSI 14</div></div>
  <div class="sep" id="s2"></div><div class="pane" id="macd" style="height:150px"><div class="sub">MACD 12, 26, 9</div></div>
@@ -1420,11 +1420,18 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
    crosshair: { mode: 0, vertLine: { color: '#5C6370', labelBackgroundColor: '#2D3646' },
                 horzLine: { color: '#5C6370', labelBackgroundColor: '#2D3646' } },
    handleScroll: { vertTouchDrag: false }, kineticScroll: { touch: true, mouse: false },
+   handleScale: { pinch: false, mouseWheel: true, axisPressedMouseMove: true },
  };
+ // vertical zoom factor (2-finger pinch up/down); 1 = normal auto fit
+ let vf = 1, vfr = 0.5;   // vfr = where the fingers were (0 bottom .. 1 top), kept fixed while zooming
+ const vProv = (orig) => { const r = orig(); if (!r || vf === 1 || !r.priceRange) return r;
+   const lo = r.priceRange.minValue, hi = r.priceRange.maxValue, a = lo + vfr * (hi - lo), h = (hi - lo) / vf;
+   return { priceRange: { minValue: a - vfr * h, maxValue: a + (1 - vfr) * h }, margins: r.margins }; };
+ const lineProv = (orig) => vf === 1 ? orig() : null;
  const charts = [];
  const main = LightweightCharts.createChart(document.getElementById('main'), base); charts.push(main);
  const cs = main.addCandlestickSeries({ upColor: '#26A69A', downColor: '#EF5350', borderVisible: false,
-   wickUpColor: '#26A69A', wickDownColor: '#EF5350', priceLineColor: '#5C6370' });
+   wickUpColor: '#26A69A', wickDownColor: '#EF5350', priceLineColor: '#5C6370', autoscaleInfoProvider: vProv });
  cs.setData(D.candles);
  cs.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: S.Volume ? 0.24 : 0.06 } });
  if (S.Volume) {
@@ -1433,7 +1440,7 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
  }
  const lines = [];
  const addLine = (key, data, color, title) => { if (!S[key]) return; const s = main.addLineSeries({ color, lineWidth: 1.6,
-   lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false }); s.setData(data); lines.push([title, s, color]); };
+   lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: lineProv }); s.setData(data); lines.push([title, s, color]); };
  addLine('EMA 20', D.ema20, '#F5A524', 'EMA20'); addLine('EMA 50', D.ema50, '#3B82F6', 'EMA50');
  addLine('EMA 200', D.ema200, '#A78BFA', 'EMA200'); if (D.intraday) addLine('VWAP', D.vwap, '#E879F9', 'VWAP');
  let rsiC = null, macdC = null;
@@ -1457,6 +1464,36 @@ CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
  charts.forEach((c) => c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
    if (busy || !r) return; busy = true; charts.forEach((o) => { if (o !== c) o.timeScale().setVisibleLogicalRange(r); }); busy = false; }));
  const n = D.candles.length; main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - (D.intraday ? 90 : 120)), to: n + 3 });
+ // two-finger pinch: spread sideways = zoom time, spread up/down = zoom price, diagonal = both
+ const mainEl = document.getElementById('main'), rz = document.getElementById('rz'), ts = main.timeScale();
+ let pz = null;
+ const refreshV = () => { cs.applyOptions({ autoscaleInfoProvider: (o) => vProv(o) });
+   lines.forEach(([, s]) => s.applyOptions({ autoscaleInfoProvider: (o) => lineProv(o) })); };
+ const span = (t) => [Math.abs(t[0].clientX - t[1].clientX), Math.abs(t[0].clientY - t[1].clientY)];
+ mainEl.addEventListener('touchstart', (e) => {
+   if (e.touches.length !== 2) return; e.preventDefault(); e.stopPropagation();
+   const [dx, dy] = span(e.touches), box = mainEl.getBoundingClientRect();
+   const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - box.left;
+   const my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - box.top;
+   if (vf === 1) { const top = box.height * 0.06, bot = box.height * (S.Volume ? 0.76 : 0.94);
+     vfr = Math.min(1, Math.max(0, 1 - (my - top) / (bot - top))); }
+   pz = { dx: Math.max(dx, 40), dy: Math.max(dy, 40), vf, lr: ts.getVisibleLogicalRange(), anchor: ts.coordinateToLogical(mx) };
+ }, { capture: true, passive: false });
+ mainEl.addEventListener('touchmove', (e) => {
+   if (!pz || e.touches.length !== 2) return; e.preventDefault(); e.stopPropagation();
+   const [dx, dy] = span(e.touches);
+   const kx = pz.dx / Math.max(dx, 40), ky = Math.max(dy, 40) / pz.dy;
+   if (pz.lr && pz.anchor != null) {
+     const a = pz.anchor, len = (pz.lr.to - pz.lr.from) * kx;
+     if (len >= 10 && len <= D.candles.length + 50) ts.setVisibleLogicalRange({ from: a - (a - pz.lr.from) * kx, to: a + (pz.lr.to - a) * kx });
+   }
+   const nv = Math.min(8, Math.max(0.3, pz.vf * ky));
+   if (Math.abs(nv - vf) > 0.01) { vf = nv; refreshV(); }
+   rz.style.display = 'block';
+ }, { capture: true, passive: false });
+ mainEl.addEventListener('touchend', (e) => { if (e.touches.length < 2) pz = null; }, { capture: true });
+ rz.addEventListener('click', () => { vf = 1; refreshV(); rz.style.display = 'none';
+   ts.setVisibleLogicalRange({ from: Math.max(0, n - (D.intraday ? 90 : 120)), to: n + 3 }); });
  // legend
  const lg = document.getElementById('lg');
  const fmt = (v) => v == null ? '—' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1562,7 +1599,7 @@ def page_stock():
     big = st.toggle("Bigger chart", key="chart_big")
     with st.container(key="chartbox"):
         render_chart(chart_payload(chart_indicators(raw, intraday), intraday, show), main_h=620 if big else 460)
-    st.caption("Tip: tap ⛶ on the chart for full screen; turn the phone sideways for a wider view.")
+    st.caption("Two fingers: spread sideways to zoom time, up/down to zoom price. Tap Reset to go back. ⛶ = full screen.")
 
     # Strategy C card
     if yf_sym != "^NSEI":
