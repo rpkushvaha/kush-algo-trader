@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.12"
+APP_VERSION = "1.13"
 APP_DATE = "4 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1277,31 +1277,275 @@ def page_paper():
 
 
 # =================================== STOCK ===================================
+
+
+# ================================ CHART (Stock page) ================================
+CHART_TF = {  # label: (yahoo interval, period, intraday?)
+    "5m": ("5m", "30d", True), "15m": ("15m", "60d", True), "1h": ("60m", "1y", True),
+    "1D": ("1d", "2y", False), "1W": ("1wk", "10y", False),
+}
+CHART_IND = ["EMA 20", "EMA 50", "EMA 200", "VWAP", "Volume", "RSI", "MACD"]
+LWC_URL = "https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def fetch_chart(yf_symbol, interval, period):
+    """OHLCV for the chart. Intraday times are in IST. Returns an empty frame on failure."""
+    try:
+        h = yf.Ticker(yf_symbol).history(period=period, interval=interval, auto_adjust=False)
+    except Exception:
+        return pd.DataFrame()
+    if h is None or h.empty:
+        return pd.DataFrame()
+    idx = pd.to_datetime(h.index)
+    if getattr(idx, "tz", None) is not None:
+        idx = idx.tz_convert("Asia/Kolkata").tz_localize(None)
+    out = pd.DataFrame({c: pd.to_numeric(h[c], errors="coerce") for c in ["Open", "High", "Low", "Close", "Volume"]})
+    out.index = idx
+    out = out.dropna(subset=["Open", "High", "Low", "Close"])
+    out = out[(out[["Open", "High", "Low", "Close"]] > 0).all(axis=1)]
+    return out[~out.index.duplicated(keep="last")].sort_index()
+
+
+def chart_indicators(df, intraday):
+    d = df.copy()
+    c = d["Close"]
+    for n in (20, 50, 200):
+        e = c.ewm(span=n, adjust=False).mean()
+        e.iloc[: n - 1] = np.nan          # hide until there is enough history
+        d[f"EMA{n}"] = e
+    delta = c.diff()
+    up = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    dn = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False, min_periods=14).mean()
+    d["RSI"] = 100 - 100 / (1 + up / dn.replace(0, np.nan))
+    d.loc[(dn == 0) & up.notna(), "RSI"] = 100
+    macd = c.ewm(span=12, adjust=False).mean() - c.ewm(span=26, adjust=False).mean()
+    sig = macd.ewm(span=9, adjust=False).mean()
+    d["MACD"], d["SIGNAL"], d["HIST"] = macd, sig, macd - sig
+    d.loc[d.index[:33], ["MACD", "SIGNAL", "HIST"]] = np.nan
+    d["VWAP"] = np.nan
+    vol = d["Volume"].fillna(0)
+    if intraday and vol.sum() > 0:
+        tp = (d["High"] + d["Low"] + d["Close"]) / 3
+        day = d.index.normalize()
+        cum_v = vol.groupby(day).cumsum()
+        d["VWAP"] = ((tp * vol).groupby(day).cumsum() / cum_v.replace(0, np.nan))
+    return d
+
+
+def chart_payload(d, intraday, show, max_bars=1500):
+    d = d.tail(max_bars)
+    if intraday:   # show Indian times on the axis (the chart library draws in UTC)
+        times = [int((pd.Timestamp(t) - pd.Timestamp("1970-01-01")).total_seconds()) for t in d.index]
+    else:
+        times = [pd.Timestamp(t).strftime("%Y-%m-%d") for t in d.index]
+
+    def line(col):
+        return [{"time": t} if pd.isna(v) else {"time": t, "value": round(float(v), 4)} for t, v in zip(times, d[col])]
+
+    candles = [{"time": t, "open": round(float(o), 2), "high": round(float(h), 2), "low": round(float(l), 2),
+                "close": round(float(c), 2)} for t, o, h, l, c in zip(times, d["Open"], d["High"], d["Low"], d["Close"])]
+    vols = [{"time": t, "value": float(v) if pd.notna(v) else 0.0,
+             "color": "rgba(38,166,154,0.45)" if c >= o else "rgba(239,83,80,0.45)"}
+            for t, v, o, c in zip(times, d["Volume"], d["Open"], d["Close"])]
+    hist = [{"time": t} if pd.isna(v) else {"time": t, "value": round(float(v), 4),
+            "color": "rgba(38,166,154,0.7)" if v >= 0 else "rgba(239,83,80,0.7)"} for t, v in zip(times, d["HIST"])]
+    on = lambda k: k in show            # send only what is shown, so the page stays light on mobile data
+    return {
+        "intraday": intraday, "candles": candles, "volume": vols if on("Volume") else [],
+        "ema20": line("EMA20") if on("EMA 20") else [], "ema50": line("EMA50") if on("EMA 50") else [],
+        "ema200": line("EMA200") if on("EMA 200") else [], "vwap": line("VWAP") if (on("VWAP") and intraday) else [],
+        "rsi": line("RSI") if on("RSI") else [], "macd": line("MACD") if on("MACD") else [],
+        "signal": line("SIGNAL") if on("MACD") else [], "hist": hist if on("MACD") else [],
+        "show": {k: on(k) for k in CHART_IND},
+    }
+
+
+CHART_HTML = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="__LWC__"></script>
+<style>
+ html,body{margin:0;padding:0;background:#0B0F17;font-family:Inter,system-ui,sans-serif;color:#C9D1D9;overflow:hidden}
+ .wrap{border-radius:14px;overflow:hidden;background:#0B0F17}
+ .pane{position:relative;width:100%}
+ .legend{position:absolute;left:8px;top:6px;z-index:5;font-size:11.5px;line-height:1.5;pointer-events:none;
+         background:rgba(11,15,23,.72);padding:2px 6px;border-radius:6px}
+ .legend b{color:#E6EDF3;font-weight:600} .up{color:#26A69A} .dn{color:#EF5350}
+ .tag{display:inline-block;margin-right:8px} .sub{position:absolute;left:8px;top:4px;z-index:5;font-size:11px;color:#8B949E}
+ .sep{height:1px;background:#1B2230}
+ .err{padding:24px;font-size:13px;color:#EF5350}
+</style></head><body><div class="wrap" id="wrap">
+ <div class="pane" id="main" style="height:__MAINH__px"><div class="legend" id="lg"></div></div>
+ <div class="sep" id="s1"></div><div class="pane" id="rsi" style="height:120px"><div class="sub">RSI 14</div></div>
+ <div class="sep" id="s2"></div><div class="pane" id="macd" style="height:130px"><div class="sub">MACD 12, 26, 9</div></div>
+</div>
+<script>
+(function(){
+ const D = __DATA__;
+ if (typeof LightweightCharts === 'undefined') { document.getElementById('wrap').innerHTML='<div class="err">Chart library could not load. Check the internet connection and reopen the page.</div>'; return; }
+ const S = D.show;
+ if (!S.RSI) { document.getElementById('rsi').remove(); document.getElementById('s1').remove(); }
+ if (!S.MACD) { document.getElementById('macd').remove(); document.getElementById('s2').remove(); }
+ const base = {
+   autoSize: true,
+   layout: { background: { type: 'solid', color: '#0B0F17' }, textColor: '#8B949E', fontSize: 11,
+             fontFamily: 'Inter, system-ui, sans-serif' },
+   grid: { vertLines: { color: '#141A25' }, horzLines: { color: '#141A25' } },
+   rightPriceScale: { borderColor: '#1F2633' },
+   timeScale: { borderColor: '#1F2633', timeVisible: D.intraday, secondsVisible: false, rightOffset: 4, barSpacing: 7 },
+   crosshair: { mode: 0, vertLine: { color: '#5C6370', labelBackgroundColor: '#2D3646' },
+                horzLine: { color: '#5C6370', labelBackgroundColor: '#2D3646' } },
+   handleScroll: { vertTouchDrag: false }, kineticScroll: { touch: true, mouse: false },
+ };
+ const charts = [];
+ const main = LightweightCharts.createChart(document.getElementById('main'), base); charts.push(main);
+ const cs = main.addCandlestickSeries({ upColor: '#26A69A', downColor: '#EF5350', borderVisible: false,
+   wickUpColor: '#26A69A', wickDownColor: '#EF5350', priceLineColor: '#5C6370' });
+ cs.setData(D.candles);
+ cs.priceScale().applyOptions({ scaleMargins: { top: 0.06, bottom: S.Volume ? 0.24 : 0.06 } });
+ if (S.Volume) {
+   const vs = main.addHistogramSeries({ priceFormat: { type: 'volume' }, priceScaleId: '', lastValueVisible: false, priceLineVisible: false });
+   vs.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } }); vs.setData(D.volume);
+ }
+ const lines = [];
+ const addLine = (key, data, color, title) => { if (!S[key]) return; const s = main.addLineSeries({ color, lineWidth: 1.6,
+   lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false }); s.setData(data); lines.push([title, s, color]); };
+ addLine('EMA 20', D.ema20, '#F5A524', 'EMA20'); addLine('EMA 50', D.ema50, '#3B82F6', 'EMA50');
+ addLine('EMA 200', D.ema200, '#A78BFA', 'EMA200'); if (D.intraday) addLine('VWAP', D.vwap, '#E879F9', 'VWAP');
+ let rsiC = null, macdC = null;
+ const subOpts = Object.assign({}, base, { timeScale: Object.assign({}, base.timeScale, { visible: false }),
+   layout: Object.assign({}, base.layout, { attributionLogo: false }) });
+ if (S.RSI) {
+   rsiC = LightweightCharts.createChart(document.getElementById('rsi'), subOpts); charts.push(rsiC);
+   const r = rsiC.addLineSeries({ color: '#22D3EE', lineWidth: 1.5, priceLineVisible: false });
+   r.setData(D.rsi); r.createPriceLine({ price: 70, color: '#EF5350', lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+   r.createPriceLine({ price: 30, color: '#26A69A', lineWidth: 1, lineStyle: 2, axisLabelVisible: false });
+   r.priceScale().applyOptions({ scaleMargins: { top: 0.15, bottom: 0.1 } });
+ }
+ if (S.MACD) {
+   macdC = LightweightCharts.createChart(document.getElementById('macd'), subOpts); charts.push(macdC);
+   const h = macdC.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false }); h.setData(D.hist);
+   const m = macdC.addLineSeries({ color: '#3B82F6', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: false }); m.setData(D.macd);
+   const g = macdC.addLineSeries({ color: '#F5A524', lineWidth: 1.4, priceLineVisible: false, lastValueVisible: false }); g.setData(D.signal);
+ }
+ // keep the panels scrolled together
+ let busy = false;
+ charts.forEach((c) => c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+   if (busy || !r) return; busy = true; charts.forEach((o) => { if (o !== c) o.timeScale().setVisibleLogicalRange(r); }); busy = false; }));
+ const n = D.candles.length; main.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - (D.intraday ? 90 : 120)), to: n + 3 });
+ // legend
+ const lg = document.getElementById('lg');
+ const fmt = (v) => v == null ? '—' : Number(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+ const showBar = (bar, extra) => {
+   if (!bar) { lg.innerHTML = ''; return; }
+   const cls = bar.close >= bar.open ? 'up' : 'dn';
+   let h = `<span class="tag">O <b>${fmt(bar.open)}</b></span><span class="tag">H <b>${fmt(bar.high)}</b></span>` +
+           `<span class="tag">L <b>${fmt(bar.low)}</b></span><span class="tag">C <b class="${cls}">${fmt(bar.close)}</b></span>`;
+   if (extra && extra.length) h += '<br>' + extra.map(([t, v, c]) => `<span class="tag" style="color:${c}">${t} ${fmt(v)}</span>`).join('');
+   lg.innerHTML = h;
+ };
+ const lastExtra = () => lines.map(([t, s, c]) => { const d = s.data(); for (let i = d.length - 1; i >= 0; i--) if (d[i].value != null) return [t, d[i].value, c]; return [t, null, c]; });
+ showBar(D.candles[n - 1], lastExtra());
+ main.subscribeCrosshairMove((p) => {
+   if (!p || !p.time || !p.seriesData) { showBar(D.candles[n - 1], lastExtra()); return; }
+   const bar = p.seriesData.get(cs); if (!bar) return;
+   showBar(bar, lines.map(([t, s, c]) => { const v = p.seriesData.get(s); return [t, v && v.value, c]; }));
+ });
+})();
+</script></body></html>"""
+
+
+def render_chart(payload, main_h=360):
+    import streamlit.components.v1 as components
+    html = (CHART_HTML.replace("__LWC__", LWC_URL).replace("__MAINH__", str(main_h))
+            .replace("__DATA__", json.dumps(payload, separators=(",", ":"))))
+    h = main_h + (121 if payload["show"]["RSI"] else 0) + (131 if payload["show"]["MACD"] else 0) + 4
+    components.html(html, height=h, scrolling=False)
+    return html
+
+
 def page_stock():
-    sym_in = st.text_input("NSE symbol", "TCS")
-    sym_period_label = st.session_state.get("stock_period", "5 years")
-    sym_period = {"2 years": "2y", "5 years": "5y", "10 years": "10y"}[sym_period_label]
-    one = parse_symbols(sym_in)[:1]
-    if not one:
+    names = ["NIFTY 50 (index)"] + sorted(short_name(to_yf(s)) for s in symbols)
+    if st.session_state.get("chart_sym") not in names:
+        st.session_state["chart_sym"] = "TCS" if "TCS" in names else names[0]
+    sel = st.selectbox("Stock", names, key="chart_sym")
+    with st.expander("Another NSE stock"):
+        other = st.text_input("NSE symbol (e.g. IRCTC, PIDILITIND)", key="chart_other").strip().upper()
+    sym = other or sel
+    yf_sym = "^NSEI" if sym.startswith("NIFTY 50") else to_yf(sym)
+    disp = "NIFTY 50" if yf_sym == "^NSEI" else short_name(yf_sym)
+
+    tf = st.segmented_control("Timeframe", list(CHART_TF.keys()), default="1D", key="chart_tf",
+                              label_visibility="collapsed") or "1D"
+    interval, period, intraday = CHART_TF[tf]
+    st.caption(("Intraday view · " if intraday else "Swing view · ") +
+               {"5m": "last 30 days", "15m": "last 60 days", "1h": "last 1 year", "1D": "last 2 years",
+                "1W": "last 10 years"}[tf] + " · Yahoo data, may be delayed")
+    show = st.pills("Indicators", CHART_IND, selection_mode="multi", default=["EMA 20", "EMA 50", "Volume"],
+                    key="chart_ind", label_visibility="collapsed") or []
+
+    with st.spinner("Loading chart..."):
+        raw = fetch_chart(yf_sym, interval, period)
+        daily = fetch_chart(yf_sym, "1d", "1mo")
+    if raw.empty:
+        st.error(f"No data found for {disp}. Check the symbol spelling.")
         return
-    with st.spinner("Loading..."):
-        data1, nifty1, mk1, failed1 = load_universe(one, sym_period)
-    if not data1:
-        st.error(f"No data found for {one[0]}. Check the symbol spelling.")
-        return
-    d = next(iter(data1.values()))
-    last = d.iloc[-1]
-    m6 = float(last["MOM126"]) * 100 if pd.notna(last["MOM126"]) else None
-    trend = "Uptrend" if bool(last["Above200"]) else "Below 200-day avg"
-    tiles([
-        ("payments", "Last close", f"₹{last['Close']:,.2f}", str(d.index[-1].date()), ""),
-        ("trending_up", "6-month return", f"{m6:+.1f}%" if m6 is not None else "—", trend, tone(m6 or 0)),
-    ])
-    section("show_chart", "Last 12 months")
-    price_chart(d[["Close", "EMA20", "EMA50", "SMA200"]].tail(250), [NAVY, "#F59E0B", "#3B82F6", ACC])
+
+    # Header: last price and change against the previous daily close
+    last_px = float(raw["Close"].iloc[-1])
+    prev = float(daily["Close"].iloc[-2]) if len(daily) >= 2 else float(raw["Close"].iloc[0])
+    if len(daily) >= 2 and daily.index[-1].normalize() < raw.index[-1].normalize():
+        prev = float(daily["Close"].iloc[-1])
+    chg = last_px - prev
+    pct = chg / prev * 100 if prev else 0
+    stamp = raw.index[-1].strftime("%d %b %Y, %I:%M %p") if intraday else raw.index[-1].strftime("%d %b %Y")
+    st.markdown(f'<div class="kt-tile" style="margin:6px 0 10px"><div class="kt-lab">{disp}</div>'
+                f'<div class="kt-val">₹{last_px:,.2f} <span class="kt-chg {tone(chg)}" style="font-size:15px">'
+                f'{"+" if chg >= 0 else "−"}{abs(chg):,.2f} ({pct:+.2f}%)</span></div>'
+                f'<div class="kt-subt">Last candle: {stamp}</div></div>', unsafe_allow_html=True)
+    if "VWAP" in show and not intraday:
+        st.caption("VWAP is shown only on intraday timeframes (5m, 15m, 1h).")
+
+    render_chart(chart_payload(chart_indicators(raw, intraday), intraday, show))
+
+    # Strategy C card
+    if yf_sym != "^NSEI":
+        section("workspace_premium", "Strategy C (momentum)")
+        with st.spinner("Checking the momentum ranking..."):
+            data, nifty, mk, _ = load_universe(symbols, "1y")
+        ok, _, _ = market_state(nifty)
+        mk_now = True if (ok is None or not use_mf) else ok
+        picks = momentum_picks(data, mk_now, top_n)
+        row = picks[picks["Symbol"] == disp] if picks is not None and not picks.empty else pd.DataFrame()
+        if row.empty:
+            status("info", "info", f"{disp} is not in the Nifty 50 list the strategy uses, so strategy C does not trade it.")
+        else:
+            r = row.iloc[0]
+            rank = int(r["Rank"]) if pd.notna(r["Rank"]) else None
+            if r["Pick"]:
+                verdict, kind = f"In the top {top_n}: strategy C holds it", "good"
+            elif rank is not None and rank <= 2 * top_n:
+                verdict, kind = f"Rank {rank}: an existing holding can be kept (top {2 * top_n})", "info"
+            else:
+                verdict, kind = "Not in the momentum list now", "bad"
+            tiles([
+                ("military_tech", "Momentum rank", f"#{rank}" if rank else "—", "among stocks above the 200-day avg", ""),
+                ("trending_up", "6-month return", f"{r['6M return %']:+.1f}%", "used for ranking", tone(r["6M return %"])),
+            ])
+            status(kind, "flag", verdict + ". Decisions are made only on the last trading day of the month.")
+
     with st.expander("Breakout backtest on this stock (A / B)"):
+        sym_period_label = st.session_state.get("stock_period", "5 years")
         st.selectbox("Backtest period", ["2 years", "5 years", "10 years"], key="stock_period",
                      index=["2 years", "5 years", "10 years"].index(sym_period_label))
+        if yf_sym == "^NSEI":
+            st.info("Choose a stock (not the index) for this test.")
+            return
+        sym_period = {"2 years": "2y", "5 years": "5y", "10 years": "10y"}[sym_period_label]
+        data1, nifty1, mk1, failed1 = load_universe([disp], sym_period)
+        if not data1:
+            st.info("Not enough history for a backtest on this stock.")
+            return
         style = st.radio("Exit style", ["Fixed target (A)", "Trailing stop (B)"], horizontal=True)
         r1 = run_backtest(data1, mk1, capital, risk, 1, daily_limit, atr_mult, rr, cost_side,
                           exit_mode="target" if style.startswith("Fixed") else "trail", trail_mult=trail_mult)
