@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.11"
+APP_VERSION = "1.12"
 APP_DATE = "20 Nov 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -456,12 +456,80 @@ def _dec(text):
     return json.loads(zlib.decompress(base64.urlsafe_b64decode(text.encode("ascii"))).decode("utf-8"))
 
 
+# ---------- Permanent storage: a JSON file in a private GitHub repo (set in Streamlit Secrets) ----------
+def _jdefault(o):
+    return o.item() if hasattr(o, "item") else str(o)
+
+
+def gh_cfg():
+    try:
+        g = st.secrets.get("github", {})
+        if g.get("token") and g.get("repo"):
+            return {"token": g["token"], "repo": g["repo"], "path": g.get("path", "paper_log.json")}
+    except Exception:
+        pass
+    return None
+
+
+def _gh_req(method, cfg, body=None):
+    import requests
+    url = f"https://api.github.com/repos/{cfg['repo']}/contents/{cfg['path']}"
+    headers = {"Authorization": f"Bearer {cfg['token']}", "Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28"}
+    return requests.request(method, url, headers=headers, json=body, timeout=12)
+
+
+def gh_load(cfg):
+    r = _gh_req("GET", cfg)
+    if r.status_code == 404:
+        return {}, None
+    r.raise_for_status()
+    j = r.json()
+    return json.loads(base64.b64decode(j["content"]).decode("utf-8") or "{}"), j["sha"]
+
+
+def gh_save(cfg, obj, sha):
+    text = json.dumps(obj, ensure_ascii=False, indent=1, default=_jdefault)
+    body = {"message": "Paper log " + datetime.now(IST).strftime("%d %b %Y %I:%M %p"),
+            "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+    if sha:
+        body["sha"] = sha
+    r = _gh_req("PUT", cfg, body)
+    if r.status_code in (409, 422):          # file changed elsewhere: take the latest version id and retry once
+        _, body["sha"] = gh_load(cfg)
+        if not body["sha"]:
+            body.pop("sha")
+        r = _gh_req("PUT", cfg, body)
+    r.raise_for_status()
+    return r.json()["content"]["sha"]
+
+
+def _state_key(obj):
+    return json.dumps(obj, sort_keys=True, default=_jdefault)
+
+
 SAVE_KEYS = [k for k in DEFAULTS if k != "nav"]
 if not st.session_state.get("_restored"):
     st.session_state["_restored"] = True
+    saved = {}
+    _cfg = gh_cfg()
+    if _cfg:
+        try:
+            saved, _sha = gh_load(_cfg)
+            st.session_state["_gh_ok"] = True
+            st.session_state["_gh_sha"] = _sha
+            st.session_state["_gh_saved"] = _state_key(saved) if saved else ""
+        except Exception as e:
+            st.session_state["_gh_ok"] = False
+            st.session_state["_gh_err"] = str(e)[:200]
+            saved = {}
+    if not saved and st.query_params.get("s"):   # older logs kept in the web address
+        try:
+            saved = _dec(st.query_params.get("s", ""))
+        except Exception:
+            saved = {}
     try:
-        saved = _dec(st.query_params.get("s", "")) if st.query_params.get("s") else {}
-        for k, v in saved.get("set", {}).items():
+        for k, v in (saved.get("set") or {}).items():
             if k in SAVE_KEYS:
                 st.session_state[k] = v
         if isinstance(saved.get("p"), list):
@@ -1168,8 +1236,16 @@ def page_paper():
             st.dataframe(pd.DataFrame(closed), width="stretch", hide_index=True)
 
     section("save", "Save your log")
-    st.caption("Your log and settings are kept in this page's web address. Open the app from the same browser tab "
-               "(or bookmark it after a change). Keep a CSV backup too.")
+    if gh_cfg() and st.session_state.get("_gh_ok"):
+        t = st.session_state.get("_gh_time")
+        status("good", "cloud_done", "Saved permanently. Your log and settings load automatically every time you "
+               "open the app" + (f" (last saved {t})." if t else "."))
+    elif gh_cfg():
+        status("bad", "cloud_off", "Could not reach the saved log. Changes are NOT being saved right now. "
+               "Close and reopen the app. Error: " + str(st.session_state.get("_gh_err", ""))[:120])
+    else:
+        status("info", "info", "Permanent saving is not set up yet. Until then the log is kept only in this page's "
+               "web address, so keep a CSV backup.")
     if paper:
         st.download_button("Download paper log", pd.DataFrame(paper).to_csv(index=False).encode("utf-8"),
                            file_name="kush_paper_trades.csv", mime="text/csv", width="stretch", icon=":material/download:")
@@ -1306,14 +1382,31 @@ PAGES = {"Home": page_home, "Scanner": page_scanner, "Backtest": page_backtest,
 PAGES[page]()
 footer()
 
-try:
-    _state = {"set": {k: st.session_state[k] for k in SAVE_KEYS if st.session_state[k] != DEFAULTS[k]},
-              "p": st.session_state.paper}
-    if _state["set"] or _state["p"]:
-        _code = _enc(_state)
-        if st.query_params.get("s") != _code:
-            st.query_params["s"] = _code
-    elif "s" in st.query_params:
-        del st.query_params["s"]
-except Exception:
-    pass
+_state = {"set": {k: st.session_state[k] for k in SAVE_KEYS if st.session_state[k] != DEFAULTS[k]},
+          "p": st.session_state.paper}
+_cfg = gh_cfg()
+if _cfg and st.session_state.get("_gh_ok"):
+    _key = _state_key(_state)
+    if _key != st.session_state.get("_gh_saved", ""):
+        try:
+            st.session_state["_gh_sha"] = gh_save(_cfg, _state, st.session_state.get("_gh_sha"))
+            st.session_state["_gh_saved"] = _key
+            st.session_state["_gh_time"] = datetime.now(IST).strftime("%d %b, %I:%M %p")
+        except Exception as e:
+            st.toast("Could not save the paper log. Please try again.", icon=":material/error:")
+            st.session_state["_gh_err"] = str(e)[:200]
+    if "s" in st.query_params:
+        try:
+            del st.query_params["s"]
+        except Exception:
+            pass
+else:
+    try:
+        if _state["set"] or _state["p"]:
+            _code = _enc(_state)
+            if st.query_params.get("s") != _code:
+                st.query_params["s"] = _code
+        elif "s" in st.query_params:
+            del st.query_params["s"]
+    except Exception:
+        pass
