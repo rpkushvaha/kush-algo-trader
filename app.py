@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import json, zlib, base64
 
@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.24"
+APP_VERSION = "1.25"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -756,12 +756,23 @@ def footer():
 
 
 def load_universe(syms, period):
-    yfs = tuple([to_yf(s) for s in syms] + ["^NSEI"])
+    old_test = ":" in period and period < "2007-10"
+    yfs = tuple([to_yf(s) for s in syms] + ["^NSEI"] + (["^BSESN"] if old_test else []))
     raw, failed = fetch_many(yfs, period)
     nifty = raw.pop("^NSEI", None)
+    sensex = raw.pop("^BSESN", None)
+    if old_test and sensex is not None:
+        # Yahoo has Nifty 50 only from Sept 2007: before that, use Sensex scaled to join the Nifty line
+        if nifty is None or nifty.empty:
+            nifty = sensex
+        else:
+            early = sensex[sensex.index < nifty.index[0]]
+            if len(early):
+                k = float(nifty["Close"].iloc[0]) / float(sensex["Close"].asof(nifty.index[0]))
+                nifty = pd.concat([early * k, nifty])
     data = {s: add_indicators(df, breakout_days) for s, df in raw.items()}
     mk = market_filter(nifty) if (nifty is not None and use_mf) else None
-    return data, nifty, mk, [short_name(f) for f in failed if f != "^NSEI"]
+    return data, nifty, mk, [short_name(f) for f in failed if not f.startswith("^")]
 
 
 def market_state(nifty):
@@ -1133,12 +1144,15 @@ def show_details(result, cap, nifty):
 def page_backtest():
     st.caption("Runs A, B and C on the whole stock list with your money rules and costs, "
                "and compares them with simply holding Nifty 50.")
-    period_label = st.selectbox("Data period", ["2 years", "5 years", "10 years", "Old test: 2008–2018"], index=2)
+    period_label = st.selectbox("Data period", ["2 years", "5 years", "10 years", "Old test: 2008–2018",
+                                                "Full test: 2000–2026"], index=2)
     period = {"2 years": "2y", "5 years": "5y", "10 years": "10y",
-              "Old test: 2008–2018": "2007-01-01:2019-01-01"}[period_label]
+              "Old test: 2008–2018": "2007-01-01:2019-01-01",
+              "Full test: 2000–2026": f"1999-01-01:{today + timedelta(days=1)}"}[period_label]
     if ":" in period:
-        st.caption("Old test: today's stock list on 2008–2018 prices. Shares listed later are skipped. "
-                   "Includes the 2008 crash.")
+        st.caption("Today's stock list on old prices. Shares listed later are skipped. "
+                   + ("Before Sept 2007 Sensex stands in for Nifty 50 (Yahoo has no older Nifty data). "
+                      "Includes the 2000–03 and 2008 crashes." if period < "2007-10" else "Includes the 2008 crash."))
     if st.button("Run all backtests", type="primary", width="stretch", icon=":material/play_arrow:"):
         with st.spinner("Downloading data and simulating... this can take 1–2 minutes"):
             data, nifty, mk, failed = load_universe(symbols, period)
