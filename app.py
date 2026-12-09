@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.22"
+APP_VERSION = "1.23"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -22,6 +22,15 @@ DEFAULT_SYMBOLS = (
     "HDFCLIFE, HINDALCO, HINDUNILVR, ICICIBANK, INDIGO, INFY, ITC, JIOFIN, JSWSTEEL, KOTAKBANK, LT, "
     "M&M, MARUTI, MAXHEALTH, NESTLEIND, NTPC, ONGC, POWERGRID, RELIANCE, SBILIFE, SBIN, SHRIRAMFIN, "
     "SUNPHARMA, TATACONSUM, TATASTEEL, TCS, TECHM, TITAN, TMPV, TRENT, ULTRACEMCO"
+)
+
+# TEST (Dec 2026) for strategy C+: Nifty Next 50 (list as of 30 Mar 2026). Remove with C+ if it does not beat C.
+NEXT50 = (
+    "ABB, ADANIENSOL, ADANIGREEN, ADANIPOWER, AMBUJACEM, BAJAJHLDNG, BANKBARODA, BOSCHLTD, BPCL, BRITANNIA, "
+    "CANBK, CGPOWER, CHOLAFIN, CUMMINSIND, DIVISLAB, DLF, DMART, ENRIN, GAIL, GODREJCP, HAL, HDFCAMC, HINDZINC, "
+    "HYUNDAI, INDHOTEL, IOC, IRFC, JINDALSTEL, LODHA, LTIM, MAZDOCK, MOTHERSON, MUTHOOTFIN, PFC, PIDILITIND, PNB, "
+    "RECLTD, SHREECEM, SIEMENS, SOLARINDS, TATACAP, TATAPOWER, TMCV, TORNTPHARM, TVSMOTOR, UNIONBANK, UNITDSPR, "
+    "VBL, VEDL, ZYDUSLIFE"
 )
 
 # NSE weekday trading holidays (equity). Add next year's list in Settings when NSE publishes it.
@@ -225,12 +234,13 @@ def run_backtest(data, market_ok, capital, risk, max_pos, daily_limit, atr_mult,
     }
 
 
-def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200):
+def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_score=False):
     """Monthly momentum rotation.
     On the last trading day of each month (at the close), rank stocks that are above their 200-day average
     by 6-month return. Hold the top N in equal amounts. A holding is kept while it stays in the top 2N
     (reduces churn and costs). If Nifty 50 is below its 200-day average, move to cash.
-    Orders are executed at the next day's open."""
+    Orders are executed at the next day's open.
+    vol_score=True (TEST C+): score = average of 6- and 12-month return, each divided by 1-year volatility."""
     if not data:
         return None
     dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
@@ -241,6 +251,10 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200):
     for s, d in data.items():
         A[s] = {c: d[c].reindex(dates).to_numpy(dtype=float) for c in ["Open", "Close", "MOM126"]}
         A[s]["Above200"] = d["Above200"].astype(float).reindex(dates).fillna(0).to_numpy() > 0.5
+        if vol_score:
+            vol = d["Close"].pct_change().rolling(252).std() * np.sqrt(252)
+            sc = (d["MOM126"] + (d["Close"] / d["Close"].shift(252) - 1)) / 2 / vol
+            A[s]["MOM126"] = sc.reindex(dates).to_numpy(dtype=float)
     mk = (market_ok.astype(float).reindex(dates).ffill().fillna(0).to_numpy() > 0.5) if market_ok is not None else np.ones(n, dtype=bool)
 
     cash = float(capital)
@@ -1072,6 +1086,10 @@ def page_scanner():
 STRATS = ["A. Breakout + fixed target", "B. Breakout + trailing stop", "C. Monthly momentum"]
 SHORT = {STRATS[0]: "A. Breakout", STRATS[1]: "B. Trailing", STRATS[2]: "C. Momentum"}
 LINE_COLORS = {STRATS[0]: "#94A3B8", STRATS[1]: "#CBD5E1", STRATS[2]: ACC, "Nifty 50 buy & hold": NAVY}
+# TEST (Dec 2026): C+ = Nifty 100, 6+12-month return / volatility, 8 stocks (keep while in top 16). Remove if not better than C.
+TEST_CP = "C+. Nifty 100, 8 stocks"
+SHORT[TEST_CP] = TEST_CP
+LINE_COLORS[TEST_CP] = "#F59E0B"
 
 
 def show_details(result, cap, nifty):
@@ -1124,6 +1142,9 @@ def page_backtest():
                                         exit_mode="trail", trail_mult=trail_mult),
                 STRATS[2]: run_momentum(data, mk, capital, top_n, cost_side),
             }
+            data100, _, _, failed100 = load_universe(sorted(set(symbols) | set(parse_symbols(NEXT50))), period)
+            results[TEST_CP] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True)
+            failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital}
     bt = st.session_state.get("bt")
     if not (bt and "results" in bt):
