@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.19"
+APP_VERSION = "1.20"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -225,14 +225,12 @@ def run_backtest(data, market_ok, capital, risk, max_pos, daily_limit, atr_mult,
     }
 
 
-def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, daily=False, keep_n=None):
+def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200):
     """Monthly momentum rotation.
     On the last trading day of each month (at the close), rank stocks that are above their 200-day average
     by 6-month return. Hold the top N in equal amounts. A holding is kept while it stays in the top 2N
     (reduces churn and costs). If Nifty 50 is below its 200-day average, move to cash.
-    Orders are executed at the next day's open.
-    daily=True: same ranking checked every trading day (test variant); keep_n = rank needed to keep a holding."""
-    keep_n = keep_n or 2 * top_n
+    Orders are executed at the next day's open."""
     if not data:
         return None
     dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
@@ -274,7 +272,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, daily=F
                     trades.append({
                         "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2),
                         "Exit date": day.date(), "Exit ₹": round(exit_px, 2), "Qty": h["qty"],
-                        "Exit reason": ("Daily check" if daily else "Monthly rebalance") if mk[i - 1] else "Market filter (cash)",
+                        "Exit reason": "Monthly rebalance" if mk[i - 1] else "Market filter (cash)",
                         "P/L (₹)": round(pnl, 2), "Return %": round((exit_px / h["entry"] - 1) * 100, 2),
                         "Days held": (day - h["entry_date"]).days,
                     })
@@ -301,7 +299,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, daily=F
 
         # Month-end decision
         is_month_end = (i == n - 1) or (dates[i + 1].month != day.month)
-        if (is_month_end or daily) and i < n - 1:
+        if is_month_end and i < n - 1:
             if not mk[i]:
                 pending_target = set()
             else:
@@ -310,7 +308,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, daily=F
                      if A[s]["Above200"][i] and not np.isnan(A[s]["MOM126"][i]) and A[s]["MOM126"][i] > 0],
                     reverse=True)
                 order = [s for _, s in ranked]
-                keep = [s for s in holdings if s in order[:keep_n]]
+                keep = [s for s in holdings if s in order[: 2 * top_n]]
                 target = list(keep)
                 for s in order:
                     if len(target) >= top_n:
@@ -1074,10 +1072,6 @@ def page_scanner():
 STRATS = ["A. Breakout + fixed target", "B. Breakout + trailing stop", "C. Monthly momentum"]
 SHORT = {STRATS[0]: "A. Breakout", STRATS[1]: "B. Trailing", STRATS[2]: "C. Momentum"}
 LINE_COLORS = {STRATS[0]: "#94A3B8", STRATS[1]: "#CBD5E1", STRATS[2]: ACC, "Nifty 50 buy & hold": NAVY}
-# TEST (Dec 2026): C checked every day instead of month-end. Remove if it does not beat monthly C.
-TEST_D5, TEST_D10 = "C-D5. Daily, keep top 5", "C-D10. Daily, keep top 10"
-SHORT.update({TEST_D5: TEST_D5, TEST_D10: TEST_D10})
-LINE_COLORS.update({TEST_D5: "#F59E0B", TEST_D10: "#A855F7"})
 
 
 def show_details(result, cap, nifty):
@@ -1129,8 +1123,6 @@ def page_backtest():
                 STRATS[1]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
                                         exit_mode="trail", trail_mult=trail_mult),
                 STRATS[2]: run_momentum(data, mk, capital, top_n, cost_side),
-                TEST_D5: run_momentum(data, mk, capital, top_n, cost_side, daily=True, keep_n=top_n),
-                TEST_D10: run_momentum(data, mk, capital, top_n, cost_side, daily=True, keep_n=2 * top_n),
             }
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital}
     bt = st.session_state.get("bt")
@@ -1167,7 +1159,7 @@ def page_backtest():
     st.dataframe(comp, width="stretch", hide_index=True)
     st.line_chart(chart, height=320, color=[LINE_COLORS.get(c, "#64748B") for c in chart.columns])
 
-    pick = st.selectbox("See details of", list(valid.keys()), index=list(valid).index(STRATS[2]) if STRATS[2] in valid else 0)
+    pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
     st.caption("Limitations: uses today's Nifty 50 list for the past (makes results look better than reality), "
                "dividend-adjusted prices, simple cost estimate, no tax, and orders assumed to fill at the open or "
