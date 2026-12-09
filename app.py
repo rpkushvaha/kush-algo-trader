@@ -12,8 +12,8 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.17"
-APP_DATE = "4 Dec 2026"
+APP_VERSION = "1.18"
+APP_DATE = "9 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
 DEFAULT_SYMBOLS = (
@@ -941,10 +941,15 @@ def page_home():
     ])
 
     dd = data_date(data)
-    if dd:
-        st.caption(f"Prices as of close on {dd.strftime('%a, %d %b %Y')}")
-    picks = momentum_picks(data, mk_now, top_n)
     now = datetime.now(IST)
+    if dd:
+        mins = now.hour * 60 + now.minute
+        if dd == today and is_trading_day(today) and mins < 15 * 60 + 30:
+            st.caption(f"Market open: live prices for today, {dd.strftime('%a, %d %b')} (refreshed up to 1 hour ago). "
+                       "These change during the day; final close after 3:30 pm.")
+        else:
+            st.caption(f"Prices as of close on {dd.strftime('%a, %d %b %Y')}")
+    picks = momentum_picks(data, mk_now, top_n)
     month_end = last_weekday(today.year, today.month)
     in_window = (today == month_end) or (today in first_trading_days(today.year, today.month))
     if today == month_end:
