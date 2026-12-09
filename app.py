@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.26"
+APP_VERSION = "1.27"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -69,13 +69,15 @@ def clean_frame(frame):
     frame = frame.apply(pd.to_numeric, errors="coerce").dropna()
     frame = frame[(frame > 0).all(axis=1)]
     frame = frame[~frame.index.duplicated(keep="last")].sort_index()
-    return fix_glitches(frame)
+    return frame
 
 
 def fix_glitches(f):
     """Yahoo's old NSE data has bad ticks: one-day spikes, wrong opens and splits/bonuses not adjusted.
     Nifty stocks almost never move more than ~45% in one day, so such moves are treated as data errors."""
     f = f.copy()
+    n0 = len(f)
+    before = f["Close"].copy()
     for _ in range(3):
         c = f["Close"]
         r1, r2 = c / c.shift(1), c.shift(-1) / c
@@ -94,6 +96,7 @@ def fix_glitches(f):
     f["Open"] = f["Open"].where((f["Open"] > lo * 0.7) & (f["Open"] < hi * 1.3), prev)
     f["High"] = np.maximum(f["High"].where(f["High"] < hi * 1.3, hi), f[["Open", "Close"]].max(axis=1))
     f["Low"] = np.minimum(f["Low"].where(f["Low"] > lo * 0.7, lo), f[["Open", "Close"]].min(axis=1))
+    f.attrs["fixed"] = (len(f) < n0) or not np.allclose(f["Close"].to_numpy(), before.reindex(f.index).to_numpy())
     return f
 
 
@@ -391,6 +394,7 @@ def summarize(eq, trades, capital):
         "total": (final / capital - 1) * 100,
         "cagr": ((final / capital) ** (1 / years) - 1) * 100 if final > 0 else -100.0,
         "max_dd": float((eq / eq.cummax() - 1).min() * 100),
+        "dd_low": (eq / eq.cummax() - 1).idxmin(),
         "n": len(trades), "win_rate": 0.0, "avg_win": 0.0, "avg_loss": 0.0, "pf": 0.0,
     }
     if len(trades):
@@ -795,6 +799,10 @@ def load_universe(syms, period):
             if len(early):
                 k = float(nifty["Close"].iloc[0]) / float(sensex["Close"].asof(nifty.index[0]))
                 nifty = pd.concat([early * k, nifty])
+    raw = {s: fix_glitches(df) for s, df in raw.items()}
+    fixed = [short_name(s) for s, df in raw.items() if df.attrs.get("fixed")]
+    if fixed:
+        st.session_state["data_fixed"] = sorted(set(st.session_state.get("data_fixed", [])) | set(fixed))
     data = {s: add_indicators(df, breakout_days) for s, df in raw.items()}
     mk = market_filter(nifty) if (nifty is not None and use_mf) else None
     return data, nifty, mk, [short_name(f) for f in failed if not f.startswith("^")]
@@ -1133,6 +1141,9 @@ LINE_COLORS[TEST_CP] = "#F59E0B"
 def show_details(result, cap, nifty):
     eq, trades = result["equity"], result["trades"]
     s = summarize(eq, trades, cap)
+    low = s["dd_low"]
+    peak = eq[:low].idxmax()
+    st.caption(f"Worst fall: from ₹{eq[peak]:,.0f} on {peak:%d %b %Y} down to ₹{eq[low]:,.0f} on {low:%d %b %Y}.")
     c1, c2 = st.columns(2)
     c1.metric("Closed trades", s["n"])
     c2.metric("Win rate", f"{s['win_rate']:.1f}%")
@@ -1179,6 +1190,7 @@ def page_backtest():
                    + ("Before Sept 2007 Sensex stands in for Nifty 50 (Yahoo has no older Nifty data). "
                       "Includes the 2000–03 and 2008 crashes." if period < "2007-10" else "Includes the 2008 crash."))
     if st.button("Run all backtests", type="primary", width="stretch", icon=":material/play_arrow:"):
+        st.session_state["data_fixed"] = []
         with st.spinner("Downloading data and simulating... this can take 1–2 minutes"):
             data, nifty, mk, failed = load_universe(symbols, period)
             results = {
@@ -1232,6 +1244,8 @@ def page_backtest():
                "exactly at the stop/target. Past results do not guarantee future results.")
     if bt["failed"]:
         st.caption("Could not load: " + ", ".join(bt["failed"]))
+    if st.session_state.get("data_fixed"):
+        st.caption("Bad Yahoo prices cleaned for: " + ", ".join(st.session_state["data_fixed"]))
 
 
 # =================================== PAPER ===================================
