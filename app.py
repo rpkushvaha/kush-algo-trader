@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.25"
+APP_VERSION = "1.26"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -69,7 +69,32 @@ def clean_frame(frame):
     frame = frame.apply(pd.to_numeric, errors="coerce").dropna()
     frame = frame[(frame > 0).all(axis=1)]
     frame = frame[~frame.index.duplicated(keep="last")].sort_index()
-    return frame
+    return fix_glitches(frame)
+
+
+def fix_glitches(f):
+    """Yahoo's old NSE data has bad ticks: one-day spikes, wrong opens and splits/bonuses not adjusted.
+    Nifty stocks almost never move more than ~45% in one day, so such moves are treated as data errors."""
+    f = f.copy()
+    for _ in range(3):
+        c = f["Close"]
+        r1, r2 = c / c.shift(1), c.shift(-1) / c
+        spike = ((r1 > 1.8) & (r2 < 0.6)) | ((r1 < 0.55) & (r2 > 1.7))   # jumps and comes straight back
+        if not spike.any():
+            break
+        f = f[~spike]
+    # a jump that stays = split/bonus not adjusted: scale all earlier prices
+    c = f["Close"]
+    r = (c / c.shift(1)).to_numpy()
+    for i in np.where((r < 0.55) | (r > 1.8))[0][::-1]:
+        f.iloc[:i, :4] = f.iloc[:i, :4].to_numpy() * r[i]
+    # open/high/low far away from the closes around them = bad tick: pull back into range
+    prev = f["Close"].shift(1).fillna(f["Close"])
+    lo, hi = np.minimum(prev, f["Close"]), np.maximum(prev, f["Close"])
+    f["Open"] = f["Open"].where((f["Open"] > lo * 0.7) & (f["Open"] < hi * 1.3), prev)
+    f["High"] = np.maximum(f["High"].where(f["High"] < hi * 1.3, hi), f[["Open", "Close"]].max(axis=1))
+    f["Low"] = np.minimum(f["Low"].where(f["Low"] > lo * 0.7, lo), f[["Open", "Close"]].min(axis=1))
+    return f
 
 
 def add_indicators(df, breakout_days):
