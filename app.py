@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.23"
+APP_VERSION = "1.24"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -417,8 +417,10 @@ def scan(data, capital, risk, max_pos, atr_mult, rr):
 def fetch_many(yf_symbols, period):
     result, failed = {}, []
     raw = None
+    # "2007-01-01:2018-12-31" = a fixed date range (old-data test); otherwise a yfinance period like "10y"
+    when = dict(start=period.split(":")[0], end=period.split(":")[1]) if ":" in period else dict(period=period)
     try:
-        raw = yf.download(list(yf_symbols), period=period, interval="1d", group_by="ticker",
+        raw = yf.download(list(yf_symbols), **when, interval="1d", group_by="ticker",
                           auto_adjust=True, progress=False, threads=True)
     except Exception:
         raw = None
@@ -432,7 +434,7 @@ def fetch_many(yf_symbols, period):
                 elif len(yf_symbols) == 1:
                     frame = raw
             if frame is None or frame.dropna(how="all").empty:
-                frame = yf.Ticker(s).history(period=period, interval="1d", auto_adjust=True)
+                frame = yf.Ticker(s).history(**when, interval="1d", auto_adjust=True)
             frame = clean_frame(frame)
             if len(frame) < 60:
                 failed.append(s)
@@ -1131,8 +1133,12 @@ def show_details(result, cap, nifty):
 def page_backtest():
     st.caption("Runs A, B and C on the whole stock list with your money rules and costs, "
                "and compares them with simply holding Nifty 50.")
-    period_label = st.selectbox("Data period", ["2 years", "5 years", "10 years"], index=2)
-    period = {"2 years": "2y", "5 years": "5y", "10 years": "10y"}[period_label]
+    period_label = st.selectbox("Data period", ["2 years", "5 years", "10 years", "Old test: 2008–2018"], index=2)
+    period = {"2 years": "2y", "5 years": "5y", "10 years": "10y",
+              "Old test: 2008–2018": "2007-01-01:2019-01-01"}[period_label]
+    if ":" in period:
+        st.caption("Old test: today's stock list on 2008–2018 prices. Shares listed later are skipped. "
+                   "Includes the 2008 crash.")
     if st.button("Run all backtests", type="primary", width="stretch", icon=":material/play_arrow:"):
         with st.spinner("Downloading data and simulating... this can take 1–2 minutes"):
             data, nifty, mk, failed = load_universe(symbols, period)
