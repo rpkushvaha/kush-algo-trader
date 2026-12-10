@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.43"
+APP_VERSION = "1.44"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -383,6 +383,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                         h["entry"] = (h["entry"] * h["qty"] + px * extra) / (h["qty"] + extra)
                         h["qty"] += extra
             pending_target = None
+            pending_order = []      # used only for this rebalance; never carried into a later one
 
         for s in holdings:
             c = A[s]["Close"][i]
@@ -399,6 +400,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                 flows.append((day, -float(monthly_add)))
             if not mk[i]:
                 pending_target = set()
+                pending_order = []  # market filter says cash: buy nothing
             elif every > 1 and day.month % every != 0 and holdings:
                 if monthly_add:
                     pending_target = set(holdings)   # only top up with the new money
