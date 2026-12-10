@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.29"
+APP_VERSION = "1.30"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -262,13 +262,18 @@ def run_backtest(data, market_ok, capital, risk, max_pos, daily_limit, atr_mult,
     }
 
 
-def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_score=False):
+def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_score=False, every=1, tax=False):
     """Monthly momentum rotation.
     On the last trading day of each month (at the close), rank stocks that are above their 200-day average
     by 6-month return. Hold the top N in equal amounts. A holding is kept while it stays in the top 2N
     (reduces churn and costs). If Nifty 50 is below its 200-day average, move to cash.
     Orders are executed at the next day's open.
-    vol_score=True (TEST C+): score = average of 6- and 12-month return, each divided by 1-year volatility."""
+    vol_score=True (TEST C+): score = average of 6- and 12-month return, each divided by 1-year volatility.
+    every=6/12 (TEST): re-rank only every 6 or 12 months (June/Dec or Dec). The market filter is still checked
+    every month-end, and after a cash period the portfolio is bought back at the next month-end.
+    tax=True: Indian capital-gains tax at today's rates is paid from the portfolio once each financial year ends
+    (short-term 20% + cess; long-term 12.5% + cess above Rs 1.25 lakh a year; losses set off and carried forward),
+    plus tax on everything still held at the end, as if sold."""
     if not data:
         return None
     dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
@@ -288,6 +293,23 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
     cash = float(capital)
     holdings, last_close, trades, eq_vals = {}, {}, [], []
     pending_target = None
+    gains, paid, cf = {}, set(), [0.0, 0.0]     # gains[fy] = [short-term, long-term]
+
+    def fy_of(d):
+        return d.year if d.month >= 4 else d.year - 1
+
+    def tax_for(st_g, lt_g):
+        st_n, lt_n = st_g - cf[0], lt_g - cf[1]
+        cf[0] = cf[1] = 0.0
+        if st_n < 0 and lt_n > 0:
+            use = min(lt_n, -st_n)
+            lt_n -= use
+            st_n += use
+        if st_n < 0:
+            cf[0], st_n = -st_n, 0.0
+        if lt_n < 0:
+            cf[1], lt_n = -lt_n, 0.0
+        return st_n * 0.208 + max(0.0, lt_n - 125000) * 0.13
 
     def value_now(i, use_open=False):
         total = cash
@@ -311,6 +333,8 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                     exit_px = o * (1 - cost_side)
                     cash += h["qty"] * exit_px
                     pnl = h["qty"] * (exit_px - h["entry"])
+                    g = gains.setdefault(fy_of(day), [0.0, 0.0])
+                    g[0 if (day - h["entry_date"]).days <= 365 else 1] += pnl
                     trades.append({
                         "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2),
                         "Exit date": day.date(), "Exit ₹": round(exit_px, 2), "Qty": h["qty"],
@@ -318,6 +342,10 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                         "P/L (₹)": round(pnl, 2), "Return %": round((exit_px / h["entry"] - 1) * 100, 2),
                         "Days held": (day - h["entry_date"]).days,
                     })
+            if tax:
+                for f in sorted(k for k in gains if k < fy_of(day) and k not in paid):
+                    cash -= tax_for(*gains[f])
+                    paid.add(f)
             slot_value = value_now(i, use_open=True) / top_n
             for s in pending_target:
                 if s in holdings:
@@ -344,6 +372,8 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
         if is_month_end and i < n - 1:
             if not mk[i]:
                 pending_target = set()
+            elif every > 1 and day.month % every != 0 and holdings:
+                pass   # not a re-rank month: keep what we hold
             else:
                 ranked = sorted(
                     [(A[s]["MOM126"][i], s) for s in A
@@ -359,6 +389,17 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                         target.append(s)
                 pending_target = set(target)
 
+    if tax and eq_vals:
+        # tax on unpaid years plus everything still held, as if sold on the last day
+        st_g = sum(g[0] for f, g in gains.items() if f not in paid)
+        lt_g = sum(g[1] for f, g in gains.items() if f not in paid)
+        for s_, h in holdings.items():
+            pl = h["qty"] * (last_close.get(s_, h["entry"]) * (1 - cost_side) - h["entry"])
+            if (dates[n - 1] - h["entry_date"]).days <= 365:
+                st_g += pl
+            else:
+                lt_g += pl
+        eq_vals[-1] -= tax_for(st_g, lt_g)
     open_pos = [{
         "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2), "Qty": h["qty"],
         "Last close ₹": round(last_close.get(s, h["entry"]), 2),
@@ -393,8 +434,9 @@ def summarize(eq, trades, capital):
         "final": final,
         "total": (final / capital - 1) * 100,
         "cagr": ((final / capital) ** (1 / years) - 1) * 100 if final > 0 else -100.0,
-        "max_dd": float((eq / eq.cummax() - 1).min() * 100),
-        "dd_low": (eq / eq.cummax() - 1).idxmin(),
+        # the last point may include the final tax-on-exit, which is not a market fall
+        "max_dd": float((eq.iloc[:-1] / eq.iloc[:-1].cummax() - 1).min() * 100) if len(eq) > 2 else 0.0,
+        "dd_low": (eq.iloc[:-1] / eq.iloc[:-1].cummax() - 1).idxmin() if len(eq) > 2 else eq.index[-1],
         "n": len(trades), "win_rate": 0.0, "avg_win": 0.0, "avg_loss": 0.0, "pf": 0.0,
     }
     if len(trades):
@@ -1136,6 +1178,10 @@ LINE_COLORS = {STRATS[0]: "#94A3B8", STRATS[1]: "#CBD5E1", STRATS[2]: ACC, "Nift
 TEST_CP = "C+. Nifty 100, 8 stocks"
 SHORT[TEST_CP] = TEST_CP
 LINE_COLORS[TEST_CP] = "#F59E0B"
+# TEST (Dec 2026): C+ re-ranked only every 6 / 12 months. Remove the loser(s).
+TEST_6, TEST_12 = "C+6. Every 6 months", "C+12. Every 12 months"
+SHORT.update({TEST_6: TEST_6, TEST_12: TEST_12})
+LINE_COLORS.update({TEST_6: "#A855F7", TEST_12: "#EF4444"})
 
 
 def show_details(result, cap, nifty):
@@ -1185,6 +1231,9 @@ def page_backtest():
     period = {"2 years": "2y", "5 years": "5y", "10 years": "10y",
               "Old test: 2008–2018": "2007-01-01:2019-01-01",
               "Full test: 2000–2026": f"1999-01-01:{today + timedelta(days=1)}"}[period_label]
+    with_tax = st.toggle("After tax (C strategies)", value=True, key="bt_tax",
+                         help="Pays short-term 20.8% / long-term 13% (above Rs 1.25 lakh a year) capital-gains tax "
+                              "from the portfolio each year, and tax on what is still held at the end.")
     if ":" in period:
         st.caption("Today's stock list on old prices. Shares listed later are skipped. "
                    + ("Before Sept 2007 Sensex stands in for Nifty 50 (Yahoo has no older Nifty data). "
@@ -1197,10 +1246,12 @@ def page_backtest():
                 STRATS[0]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side, exit_mode="target"),
                 STRATS[1]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
                                         exit_mode="trail", trail_mult=trail_mult),
-                STRATS[2]: run_momentum(data, mk, capital, top_n, cost_side),
+                STRATS[2]: run_momentum(data, mk, capital, top_n, cost_side, tax=with_tax),
             }
             data100, _, _, failed100 = load_universe(sorted(set(symbols) | set(parse_symbols(NEXT50))), period)
-            results[TEST_CP] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True)
+            results[TEST_CP] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True, tax=with_tax)
+            results[TEST_6] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True, every=6, tax=with_tax)
+            results[TEST_12] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True, every=12, tax=with_tax)
             failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital}
     bt = st.session_state.get("bt")
