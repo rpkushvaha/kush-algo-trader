@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.42"
+APP_VERSION = "1.43"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1463,8 +1463,9 @@ def page_backtest():
     with_tax = st.toggle("After tax (C strategies)", value=True, key="bt_tax",
                          help="Pays short-term 20.8% / long-term 13% (above Rs 1.25 lakh a year) capital-gains tax "
                               "from the portfolio each year, and tax on what is still held at the end.")
-    monthly_add = int(st.number_input("Add every month (₹), C strategies", min_value=0, step=1000,
-                                      value=int(st.session_state.get("monthly_add", 0) or 0), key="bt_add", help="Fresh money added at each month-end. 0 = one-time investment."))
+    monthly_add = int(st.number_input("Add every month in this test (₹)", min_value=0, step=1000,
+                                      value=int(st.session_state.get("monthly_add", 0) or 0), key="bt_add",
+                                      help="Only for this backtest (what-if). Starts with your Settings value; change it freely to test other amounts. 0 = one-time investment."))
     note = f"Test runs from {start:%d %b %Y} to {end:%d %b %Y}."
     if start.year < 2016:
         note += " Today's stock list on old prices; shares listed later are skipped."
@@ -2307,7 +2308,7 @@ def page_settings():
     c1.number_input("Capital (₹)", min_value=10000, max_value=10000000, step=5000, key="capital")
     c2.number_input("Momentum: stocks to hold", min_value=3, max_value=15, key="top_n")
     c5, c6 = st.columns(2)
-    c5.number_input("Add every month (₹)", min_value=0, max_value=1000000, step=1000, key="monthly_add",
+    c5.number_input("Add every month (₹), my plan", min_value=0, max_value=1000000, step=1000, key="monthly_add",
                     help="Added automatically on each month-end rebalance day. No need to change Capital every month.")
     months = []
     y, m = today.year - 1, today.month
