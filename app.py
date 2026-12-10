@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-import json, zlib, base64
+import json, zlib, base64, io
 
 try:
     import yfinance as yf
@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.32"
+APP_VERSION = "1.33"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1303,7 +1303,7 @@ def page_backtest():
                                             monthly_add=monthly_add)
             failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital,
-                               "add": monthly_add, "tax": with_tax}
+                               "add": monthly_add, "tax": with_tax, "period_label": period_label, "xlsx": None}
     bt = st.session_state.get("bt")
     if not (bt and "results" in bt):
         return
@@ -1363,6 +1363,28 @@ def page_backtest():
     st.dataframe(comp, width="stretch", hide_index=True)
     st.line_chart(chart, height=320, color=[LINE_COLORS.get(c, "#64748B") for c in chart.columns])
 
+    if bt.get("xlsx") is None:
+        info = {"Data period": bt.get("period_label", ""),
+                "Test period": f"{first.index[0]:%d %b %Y} to {first.index[-1]:%d %b %Y}",
+                "Starting money (Rs)": cap, "Added every month (Rs)": add,
+                "After tax": "Yes (short-term 20.8%, long-term 13% above Rs 1.25 lakh/yr)" if bt.get("tax") else "No",
+                "C+ stocks held": top_n, "Market filter": "On" if use_mf else "Off",
+                "Trading cost + slippage per side (%)": round(cost_side * 100, 3),
+                "Yearly % means": "XIRR (money added monthly)" if add else "CAGR",
+                "Made on": datetime.now(IST).strftime("%d %b %Y, %I:%M %p"),
+                "Note": "Uses today's Nifty 50 / Nifty 100 lists for the past, so results look better than reality."}
+        try:
+            bt["xlsx"] = backtest_report(comp, chart, valid, nifty, info)
+        except Exception as e:
+            bt["xlsx"] = b""
+            st.caption(f"Report could not be made: {e}")
+    if bt["xlsx"]:
+        st.download_button("Download full report (Excel)", bt["xlsx"], icon=":material/download:", width="stretch",
+                           file_name=f"kush_backtest_{first.index[0]:%Y}-{first.index[-1]:%Y}.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        st.caption("Summary with charts, daily values, falls, year-by-year returns, month-end values, "
+                   "every trade and open positions. Opens in Excel or Google Sheets.")
+
     pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
     st.caption("Limitations: uses today's Nifty 50 / Nifty 100 lists for the past (makes results look better than reality), "
@@ -1372,6 +1394,85 @@ def page_backtest():
         st.caption("Could not load: " + ", ".join(bt["failed"]))
     if st.session_state.get("data_fixed"):
         st.caption("Bad Yahoo prices cleaned for: " + ", ".join(st.session_state["data_fixed"]))
+
+
+def backtest_report(comp, chart, valid, nifty, info):
+    """Full backtest result as one Excel file: settings, summary, equity curves, drawdowns, yearly returns,
+    month-end values, every trade and the positions still open, with charts."""
+    buf = io.BytesIO()
+    eq = chart.copy()
+    eq.index = pd.to_datetime(eq.index).date
+    eq.index.name = "Date"
+    dd = (chart / chart.cummax() - 1) * 100
+    dd.index = eq.index
+    years = {}
+    for c in chart.columns:
+        ser = chart[c].dropna()
+        ye = ser.groupby(ser.index.year).last()
+        years[c] = ((ye / ye.shift(1).fillna(ser.iloc[0]) - 1) * 100).round(2)
+    yearly = pd.DataFrame(years)
+    yearly.index.name = "Year"
+    monthly = chart.groupby([chart.index.year, chart.index.month]).last()
+    monthly.index = [f"{y}-{m:02d}" for y, m in monthly.index]
+    monthly.index.name = "Month"
+    trades = [r["trades"].assign(Strategy=SHORT[k]) for k, r in valid.items() if r["trades"] is not None and len(r["trades"])]
+    trades = pd.concat(trades, ignore_index=True) if trades else pd.DataFrame()
+    if len(trades):
+        trades = trades[["Strategy"] + [c for c in trades.columns if c != "Strategy"]]
+    opens = [r["open"].assign(Strategy=SHORT[k]) for k, r in valid.items() if r["open"] is not None and len(r["open"])]
+    opens = pd.concat(opens, ignore_index=True) if opens else pd.DataFrame()
+    settings = pd.DataFrame(list(info.items()), columns=["Setting", "Value"])
+    comp = comp.copy()
+    comp["Ending ₹"] = pd.to_numeric(comp["Ending ₹"].astype(str).str.replace(",", ""), errors="coerce").round(0)
+
+    with pd.ExcelWriter(buf, engine="xlsxwriter", datetime_format="dd mmm yyyy", date_format="dd mmm yyyy") as xw:
+        wb = xw.book
+        bold = wb.add_format({"bold": True, "font_size": 14})
+        settings.to_excel(xw, sheet_name="Summary", index=False, startrow=2)
+        comp.to_excel(xw, sheet_name="Summary", index=False, startrow=len(settings) + 5)
+        ws = xw.sheets["Summary"]
+        ws.write(0, 0, "Kush Algo Trader - backtest report", bold)
+        ws.set_column(0, 0, 34)
+        ws.set_column(1, 5, 16)
+        ws.set_column(3, 3, 16, wb.add_format({"num_format": "#,##0"}))
+        xw.sheets["Equity"].set_column(1, 12, 16, wb.add_format({"num_format": "#,##0"}))
+        eq.to_excel(xw, sheet_name="Equity")
+        dd.round(2).to_excel(xw, sheet_name="Drawdown %")
+        yearly.to_excel(xw, sheet_name="Yearly %")
+        monthly.round(0).to_excel(xw, sheet_name="Month-end values")
+        (trades if len(trades) else pd.DataFrame({"Note": ["No closed trades"]})).to_excel(xw, sheet_name="Trades", index=False)
+        (opens if len(opens) else pd.DataFrame({"Note": ["Nothing open at the end"]})).to_excel(xw, sheet_name="Open at end", index=False)
+        for name in ["Equity", "Drawdown %", "Month-end values", "Yearly %", "Trades", "Open at end"]:
+            xw.sheets[name].set_column(0, 0, 14)
+            if name != "Equity":
+                xw.sheets[name].set_column(1, 12, 16)
+            xw.sheets[name].freeze_panes(1, 1)
+        n = len(eq)
+        colors = [LINE_COLORS.get(c, "#64748B") for c in chart.columns]
+
+        def line_chart(sheet, title, ytitle, rows):
+            ch = wb.add_chart({"type": "line"})
+            for k, c in enumerate(chart.columns):
+                ch.add_series({"name": [sheet, 0, k + 1], "categories": [sheet, 1, 0, rows, 0],
+                               "values": [sheet, 1, k + 1, rows, k + 1], "line": {"width": 1.5, "color": colors[k]}})
+            ch.set_title({"name": title})
+            ch.set_y_axis({"name": ytitle, "major_gridlines": {"visible": True, "line": {"color": "#E5E7EB"}}})
+            ch.set_x_axis({"date_axis": True, "num_format": "yyyy"})
+            ch.set_legend({"position": "bottom"})
+            ch.set_size({"width": 900, "height": 420})
+            return ch
+        top = len(settings) + len(comp) + 9
+        ws.insert_chart(top, 0, line_chart("Equity", "Portfolio value (Rs)", "Rs", n))
+        ws.insert_chart(top + 22, 0, line_chart("Drawdown %", "Fall from the last peak (%)", "%", n))
+        yc = wb.add_chart({"type": "column"})
+        for k, c in enumerate(yearly.columns):
+            yc.add_series({"name": ["Yearly %", 0, k + 1], "categories": ["Yearly %", 1, 0, len(yearly), 0],
+                           "values": ["Yearly %", 1, k + 1, len(yearly), k + 1], "fill": {"color": colors[k]}})
+        yc.set_title({"name": "Return by year (%)"})
+        yc.set_legend({"position": "bottom"})
+        yc.set_size({"width": 900, "height": 420})
+        ws.insert_chart(top + 44, 0, yc)
+    return buf.getvalue()
 
 
 # =================================== PAPER ===================================
