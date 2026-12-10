@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.30"
+APP_VERSION = "1.31"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -24,7 +24,7 @@ DEFAULT_SYMBOLS = (
     "SUNPHARMA, TATACONSUM, TATASTEEL, TCS, TECHM, TITAN, TMPV, TRENT, ULTRACEMCO"
 )
 
-# TEST (Dec 2026) for strategy C+: Nifty Next 50 (list as of 30 Mar 2026). Remove with C+ if it does not beat C.
+# Nifty Next 50 (list as of 30 Mar 2026). Added to the Nifty 50 list to make the Nifty 100 that strategy C+ uses.
 NEXT50 = (
     "ABB, ADANIENSOL, ADANIGREEN, ADANIPOWER, AMBUJACEM, BAJAJHLDNG, BANKBARODA, BOSCHLTD, BPCL, BRITANNIA, "
     "CANBK, CGPOWER, CHOLAFIN, CUMMINSIND, DIVISLAB, DLF, DMART, ENRIN, GAIL, GODREJCP, HAL, HDFCAMC, HINDZINC, "
@@ -409,22 +409,31 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
             "open": pd.DataFrame(open_pos), "blocked_days": 0}
 
 
+def cplus_score(d):
+    """C+ score: average of the 6- and 12-month return, divided by 1-year volatility (needs ~1 year of data)."""
+    vol = d["Close"].pct_change().rolling(252).std() * np.sqrt(252)
+    return (d["MOM126"] + (d["Close"] / d["Close"].shift(252) - 1)) / 2 / vol
+
+
 def momentum_picks(data, market_ok_now, top_n):
     rows = []
     for s, d in data.items():
         last = d.iloc[-1]
-        if pd.notna(last["MOM126"]):
-            rows.append({"Symbol": short_name(s), "6M return %": round(float(last["MOM126"]) * 100, 1),
+        sc = cplus_score(d).iloc[-1]
+        if pd.notna(sc) and pd.notna(last["MOM126"]):
+            rows.append({"Symbol": short_name(s), "Score": round(float(sc), 2),
+                         "6M return %": round(float(last["MOM126"]) * 100, 1),
+                         "12M return %": round(float(last["Close"] / d["Close"].iloc[-253] - 1) * 100, 1) if len(d) > 252 else None,
                          "Above 200-day avg": "Yes" if bool(last["Above200"]) else "No",
                          "Close ₹": round(float(last["Close"]), 2)})
     df = pd.DataFrame(rows)
     if df.empty:
         return df
-    df = df.sort_values("6M return %", ascending=False).reset_index(drop=True)
-    eligible = (df["Above 200-day avg"] == "Yes") & (df["6M return %"] > 0)
+    df = df.sort_values("Score", ascending=False).reset_index(drop=True)
+    eligible = (df["Above 200-day avg"] == "Yes") & (df["Score"] > 0)
     df["Rank"] = np.where(eligible, eligible.cumsum(), None)
     df["Pick"] = np.where(eligible & (df["Rank"].fillna(999).astype(int) <= top_n) & market_ok_now, "BUY / HOLD", "")
-    return df[["Rank", "Symbol", "Pick", "6M return %", "Above 200-day avg", "Close ₹"]]
+    return df[["Rank", "Symbol", "Pick", "Score", "6M return %", "12M return %", "Above 200-day avg", "Close ₹"]]
 
 
 def summarize(eq, trades, capital):
@@ -528,7 +537,7 @@ if not YF_AVAILABLE:
 # ---------- Settings kept in session (survive page switches) ----------
 DEFAULTS = {
     "capital": 50000, "risk": 500, "max_pos": 3, "daily_limit": 1000,
-    "top_n": 5, "use_mf": True,
+    "top_n": 8, "use_mf": True,
     "breakout_days": 20, "atr_mult": 2.0, "rr": 2.0, "trail_mult": 3.0,
     "cost_pct": 0.15, "slip_pct": 0.05, "symbols_text": DEFAULT_SYMBOLS, "holidays_text": DEFAULT_HOLIDAYS, "nav": "Home",
 }
@@ -639,6 +648,7 @@ rr = float(st.session_state.rr)
 trail_mult = float(st.session_state.trail_mult)
 cost_side = (float(st.session_state.cost_pct) + float(st.session_state.slip_pct)) / 100
 symbols = parse_symbols(st.session_state.symbols_text)
+live_syms = sorted(set(symbols) | set(parse_symbols(NEXT50)))   # Nifty 100 for strategy C+
 today = datetime.now(IST).date()
 
 if "paper" not in st.session_state:
@@ -983,7 +993,7 @@ def picks_html(df):
         rows += (f'<div class="kt-row"><div class="kt-rank">{int(r["Rank"])}</div>'
                  f'<div><div class="kt-sym">{r["Symbol"]}</div><div class="kt-meta">₹{r["Close ₹"]:,.2f} · {buy}</div></div>'
                  f'<div class="kt-right"><div class="kt-chg {tone(ch)}">{ch:+.1f}%</div>'
-                 f'<div class="kt-meta">6 months</div></div></div>')
+                 f'<div class="kt-meta">6 months · score {r["Score"]:.2f}</div></div></div>')
     return f'<div class="kt-list">{rows}</div>'
 
 
@@ -1020,7 +1030,7 @@ page = st.session_state.nav
 # =================================== HOME ===================================
 def page_home():
     with st.spinner("Loading market data..."):
-        data, nifty, mk, failed = load_universe(symbols, "1y")
+        data, nifty, mk, failed = load_universe(live_syms, "2y")
     ok, n_close, n_avg = market_state(nifty)
     mk_now = True if (ok is None or not use_mf) else ok
     reb = next_rebalance(today)
@@ -1131,15 +1141,16 @@ def page_scanner():
         fetch_many.clear()
         st.rerun()
     with st.spinner("Loading prices for all stocks..."):
-        data, nifty, mk, failed = load_universe(symbols, "1y")
+        data, nifty, mk, failed = load_universe(live_syms, "2y")
     ok, n_close, n_avg = market_state(nifty)
     mk_now = True if (ok is None or not use_mf) else ok
     if ok is not None:
         status("good" if ok else "bad", "trending_up" if ok else "trending_down",
                f"Nifty 50 {n_close:,.0f} vs 200-day average {n_avg:,.0f}")
 
-    section("workspace_premium", "Momentum ranking (strategy C)")
-    st.caption(f"Stocks above their 200-day average, ranked by 6-month return. Hold the top {top_n}; "
+    section("workspace_premium", "Momentum ranking (strategy C+)")
+    st.caption(f"Nifty 100 stocks above their 200-day average, ranked by score (6- and 12-month return, "
+               f"adjusted for how jumpy the stock is). Hold the top {top_n}; "
                f"keep an old holding while it ranks {2 * top_n} or better.")
     mom = momentum_picks(data, mk_now, top_n)
     if mom is not None and not mom.empty:
@@ -1174,14 +1185,11 @@ def page_scanner():
 STRATS = ["A. Breakout + fixed target", "B. Breakout + trailing stop", "C. Monthly momentum"]
 SHORT = {STRATS[0]: "A. Breakout", STRATS[1]: "B. Trailing", STRATS[2]: "C. Momentum"}
 LINE_COLORS = {STRATS[0]: "#94A3B8", STRATS[1]: "#CBD5E1", STRATS[2]: ACC, "Nifty 50 buy & hold": NAVY}
-# TEST (Dec 2026): C+ = Nifty 100, 6+12-month return / volatility, 8 stocks (keep while in top 16). Remove if not better than C.
-TEST_CP = "C+. Nifty 100, 8 stocks"
+# Main strategy C+ = Nifty 100, 6+12-month return / volatility, top_n stocks (kept while in the top 2 x top_n).
+TEST_CP = f"C+. Nifty 100, {top_n} stocks"
 SHORT[TEST_CP] = TEST_CP
-LINE_COLORS[TEST_CP] = "#F59E0B"
-# TEST (Dec 2026): C+ re-ranked only every 6 / 12 months. Remove the loser(s).
-TEST_6, TEST_12 = "C+6. Every 6 months", "C+12. Every 12 months"
-SHORT.update({TEST_6: TEST_6, TEST_12: TEST_12})
-LINE_COLORS.update({TEST_6: "#A855F7", TEST_12: "#EF4444"})
+LINE_COLORS[TEST_CP] = ACC
+LINE_COLORS[STRATS[2]] = "#F59E0B"
 
 
 def show_details(result, cap, nifty):
@@ -1246,12 +1254,10 @@ def page_backtest():
                 STRATS[0]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side, exit_mode="target"),
                 STRATS[1]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
                                         exit_mode="trail", trail_mult=trail_mult),
-                STRATS[2]: run_momentum(data, mk, capital, top_n, cost_side, tax=with_tax),
+                STRATS[2]: run_momentum(data, mk, capital, 5, cost_side, tax=with_tax),
             }
             data100, _, _, failed100 = load_universe(sorted(set(symbols) | set(parse_symbols(NEXT50))), period)
-            results[TEST_CP] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True, tax=with_tax)
-            results[TEST_6] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True, every=6, tax=with_tax)
-            results[TEST_12] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True, every=12, tax=with_tax)
+            results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, vol_score=True, tax=with_tax)
             failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital}
     bt = st.session_state.get("bt")
@@ -1290,7 +1296,7 @@ def page_backtest():
 
     pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
-    st.caption("Limitations: uses today's Nifty 50 list for the past (makes results look better than reality), "
+    st.caption("Limitations: uses today's Nifty 50 / Nifty 100 lists for the past (makes results look better than reality), "
                "dividend-adjusted prices, simple cost estimate, no tax, and orders assumed to fill at the open or "
                "exactly at the stop/target. Past results do not guarantee future results.")
     if bt["failed"]:
@@ -1302,7 +1308,7 @@ def page_backtest():
 # =================================== PAPER ===================================
 def page_paper():
     with st.spinner("Loading prices..."):
-        data, _, _, _ = load_universe(symbols, "1y")
+        data, _, _, _ = load_universe(live_syms, "2y")
     paper = st.session_state.paper
     ps = paper_summary(data)
     today_pl = sum(float(t["P/L (₹)"] or 0) for t in paper
@@ -1739,27 +1745,27 @@ def page_stock():
 
     # Strategy C card
     if yf_sym != "^NSEI":
-        section("workspace_premium", "Strategy C (momentum)")
+        section("workspace_premium", "Strategy C+ (momentum)")
         with st.spinner("Checking the momentum ranking..."):
-            data, nifty, mk, _ = load_universe(symbols, "1y")
+            data, nifty, mk, _ = load_universe(live_syms, "2y")
         ok, _, _ = market_state(nifty)
         mk_now = True if (ok is None or not use_mf) else ok
         picks = momentum_picks(data, mk_now, top_n)
         row = picks[picks["Symbol"] == disp] if picks is not None and not picks.empty else pd.DataFrame()
         if row.empty:
-            status("info", "info", f"{disp} is not in the Nifty 50 list the strategy uses, so strategy C does not trade it.")
+            status("info", "info", f"{disp} is not in the Nifty 100 list the strategy uses, so strategy C+ does not trade it.")
         else:
             r = row.iloc[0]
             rank = int(r["Rank"]) if pd.notna(r["Rank"]) else None
             if r["Pick"]:
-                verdict, kind = f"In the top {top_n}: strategy C holds it", "good"
+                verdict, kind = f"In the top {top_n}: strategy C+ holds it", "good"
             elif rank is not None and rank <= 2 * top_n:
                 verdict, kind = f"Rank {rank}: an existing holding can be kept (top {2 * top_n})", "info"
             else:
                 verdict, kind = "Not in the momentum list now", "bad"
             tiles([
                 ("military_tech", "Momentum rank", f"#{rank}" if rank else "—", "among stocks above the 200-day avg", ""),
-                ("trending_up", "6-month return", f"{r['6M return %']:+.1f}%", "used for ranking", tone(r["6M return %"])),
+                ("trending_up", "6-month return", f"{r['6M return %']:+.1f}%", f"score {r['Score']:.2f} (used for ranking)", tone(r["6M return %"])),
             ])
             status(kind, "flag", verdict + ". Decisions are made only on the last trading day of the month.")
 
@@ -1831,16 +1837,22 @@ def page_settings():
 
     with st.expander("Stock list (Nifty 50)"):
         st.text_area("NSE symbols, comma separated", height=200, key="symbols_text")
-        st.caption("Check the latest list on niftyindices.com. Symbols that fail to load are skipped.")
+        st.caption("Check the latest list on niftyindices.com. Symbols that fail to load are skipped. "
+                   "The Nifty Next 50 is added automatically for strategy C+.")
 
     section("menu_book", "How the strategies work")
-    with st.expander("C. Monthly momentum (main strategy)"):
+    with st.expander("C+. Monthly momentum, Nifty 100 (main strategy)"):
         st.markdown(f"""
-- On the **last trading day of each month**, rank Nifty 50 stocks that are above their 200-day average by their 6-month return.
-- Hold the **top {top_n}** in equal amounts (about {money(capital / top_n)} each).
+- On the **last trading day of each month** (after 3:30 pm), take the Nifty 100 stocks that are above their 200-day average.
+- Rank them by **score** = average of the 6-month and 12-month return, divided by the stock's 1-year volatility.
+- Hold the **top {top_n}** in equal amounts (about {money(capital / top_n)} each). A share too costly for one slot is skipped.
 - Keep an old holding while it stays in the top {2 * top_n}; sell it when it drops out.
 - If Nifty 50 is below its 200-day average, sell everything and wait in cash.
 - About 15–30 minutes of work per month.
+""")
+    with st.expander("C. Monthly momentum, Nifty 50 (old, comparison only)"):
+        st.markdown("""
+- Same idea on Nifty 50 only, ranked by 6-month return, top 5, kept while in the top 10.
 """)
     with st.expander("A / B. Breakout (comparison only)"):
         st.markdown(f"""
