@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.41"
+APP_VERSION = "1.42"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -30,7 +30,7 @@ DEFAULT_SYMBOLS = (
 NEXT50 = (
     "ABB, ADANIENSOL, ADANIGREEN, ADANIPOWER, AMBUJACEM, BAJAJHLDNG, BANKBARODA, BOSCHLTD, BPCL, BRITANNIA, "
     "CANBK, CGPOWER, CHOLAFIN, CUMMINSIND, DIVISLAB, DLF, DMART, ENRIN, GAIL, GODREJCP, HAL, HDFCAMC, HINDZINC, "
-    "HYUNDAI, IDEA, IOC, IRFC, JINDALSTEL, LTIM, MAZDOCK, MOTHERSON, MUTHOOTFIN, PFC, PIDILITIND, PNB, "
+    "HYUNDAI, IDEA, IOC, IRFC, JINDALSTEL, LTM, MAZDOCK, MOTHERSON, MUTHOOTFIN, PFC, PIDILITIND, PNB, "
     "POLYCAB, POWERINDIA, SIEMENS, SOLARINDS, TATACAP, TATAPOWER, TMCV, TORNTPHARM, TVSMOTOR, UNIONBANK, "
     "VAML, VBL, VEDL, WIPRO, ZYDUSLIFE"
 )
@@ -299,6 +299,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
     cash = float(capital)
     holdings, last_close, trades, eq_vals = {}, {}, [], []
     pending_target = None
+    pending_order = []
     gains, paid, cf = {}, set(), [0.0, 0.0]     # gains[fy] = [short-term, long-term]
     flows = [(dates[warmup], -float(capital))]
 
@@ -354,7 +355,10 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                     cash -= tax_for(*gains[f])
                     paid.add(f)
             slot_value = value_now(i, use_open=True) / top_n
-            for s in pending_target:
+            # the picks first; if one is too costly for a slot, the next ranked stock (top 2N) takes its place
+            for s in list(pending_target) + [x for x in pending_order if x not in pending_target]:
+                if len(holdings) >= top_n:
+                    break
                 if s in holdings:
                     continue
                 o = A[s]["Open"][i]
@@ -412,6 +416,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                     if s not in target:
                         target.append(s)
                 pending_target = set(target)
+                pending_order = order[: 2 * top_n]
 
     if tax and eq_vals:
         # tax on unpaid years plus everything still held, as if sold on the last day
@@ -802,6 +807,9 @@ header[data-testid="stHeader"] {{ background:#F6F7FB; }}
 [data-testid="stExpander"] details {{ background:#fff; border:1px solid var(--line); border-radius:14px; }}
 .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{ border-radius:12px; font-weight:600; }}
 .stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"] {{ background:var(--acc); border-color:var(--acc); }}
+.stButton > button:disabled, .stButton > button[disabled] {{ background:#E2E8F0 !important; border-color:#E2E8F0 !important;
+    color:#94A3B8 !important; opacity:1; cursor:not-allowed; }}
+.stButton > button:disabled p, .stButton > button[disabled] p {{ color:#94A3B8 !important; }}
 [data-testid="stForm"] {{ background:#fff; border:1px solid var(--line); border-radius:16px; }}
 [data-testid="stDataFrame"] {{ border-radius:12px; overflow:hidden; }}
 .kt-foot {{ font-size:11.5px; color:#94A3B8; text-align:center; margin-top:28px; line-height:1.5; }}
@@ -1195,16 +1203,29 @@ def page_home():
                and ((not mk_now) or t["Symbol"] not in keep_zone)]
     held = {t["Symbol"] for t in open_c}
     free_slots = max(0, top_n - (len(held) - len(set(to_sell))))
-    to_buy = [s for s in chosen["Symbol"] if s not in held][:free_slots]
+    ranked_ok = [] if not mk_now else list(
+        picks.loc[picks["Rank"].notna() & (picks["Rank"].fillna(999).astype(int) <= 2 * top_n)]
+        .sort_values("Rank")["Symbol"])
+    rank_of = dict(zip(picks["Symbol"], picks["Rank"]))
 
-    # 1) new stocks get one equal share each
-    orders, buy_labels = [], []          # orders: (symbol, qty, price)
-    for s_ in to_buy:
+    # 1) new stocks get one equal share each, in rank order; a stock too costly for one share is skipped
+    #    and the next ranked stock (within the top 2N) takes its place, as in the backtest
+    orders, buy_labels, to_buy, skipped = [], [], [], []   # orders: (symbol, qty, price)
+    top_set = set(chosen["Symbol"])
+    for s_ in [x for x in ranked_ok if x in top_set] + [x for x in ranked_ok if x not in top_set]:
+        if len(orders) >= free_slots:
+            break
+        if s_ in held:
+            continue
         px = last_price(data, s_)
         q = int(slot // px) if px else 0
-        buy_labels.append(f"{s_} · {q} sh · {money(q * px)}" if q else f"{s_} · too costly")
-        if q:
-            orders.append((s_, q, px))
+        if q < 1:
+            skipped.append(s_)
+            continue
+        to_buy.append(s_)
+        orders.append((s_, q, px))
+        extra = "" if s_ in top_set else f" (rank {int(rank_of[s_])})"
+        buy_labels.append(f"{s_}{extra} · {q} sh · {money(q * px)}")
     # 2) money left over (new monthly money, profits, rounding) tops up the kept stocks that are most below
     #    an equal share, one whole share at a time; whatever cannot buy a whole share waits for next month
     kept = {}
@@ -1234,6 +1255,9 @@ def page_home():
     if topups:
         st.markdown('<div class="kt-act">' + box("buy", "add_circle", "Add more (top-up)", top_labels) + '</div>',
                     unsafe_allow_html=True)
+    if skipped:
+        st.caption("Skipped (one share costs more than a stock's fair share): " + ", ".join(skipped)
+                   + ". The next stock in the ranking was taken instead.")
     if to_buy or topups or (mk_now and kept):
         add_note = (f"starting {money(capital)} + {money(added)} added over {n_added} month(s)"
                     if added else f"starting {money(capital)}")
