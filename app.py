@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.39"
+APP_VERSION = "1.40"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1180,11 +1180,32 @@ def page_home():
     free_slots = max(0, top_n - (len(held) - len(set(to_sell))))
     to_buy = [s for s in chosen["Symbol"] if s not in held][:free_slots]
 
-    buy_labels = []
+    # 1) new stocks get one equal share each
+    orders, buy_labels = [], []          # orders: (symbol, qty, price)
     for s_ in to_buy:
         px = last_price(data, s_)
         q = int(slot // px) if px else 0
         buy_labels.append(f"{s_} · {q} sh · {money(q * px)}" if q else f"{s_} · too costly")
+        if q:
+            orders.append((s_, q, px))
+    # 2) money left over (new monthly money, profits, rounding) tops up the kept stocks that are most below
+    #    an equal share, one whole share at a time; whatever cannot buy a whole share waits for next month
+    kept = {}
+    for t in open_c:
+        if t["Symbol"] not in to_sell and t["Symbol"] not in no_price:
+            kept[t["Symbol"]] = kept.get(t["Symbol"], 0) + t["Qty"]
+    kept_val = sum(q * last_price(data, s_) for s_, q in kept.items())
+    cash_left = pv - kept_val - sum(q * px for _, q, px in orders)
+    topups, top_labels = [], []
+    if mk_now and cash_left > 0:
+        short = sorted(((slot - q * last_price(data, s_), s_) for s_, q in kept.items()), reverse=True)
+        for gap, s_ in short:
+            px = last_price(data, s_)
+            q = int(min(gap, cash_left) // px) if gap > 0 else 0
+            if q >= 1:
+                topups.append((s_, q, px))
+                top_labels.append(f"{s_} · +{q} sh · {money(q * px)}")
+                cash_left -= q * px
 
     def box(kind, icon, label, items):
         inner = "".join(f'<span class="kt-chip">{x}</span>' for x in items) or '<div class="kt-none">Nothing</div>'
@@ -1192,10 +1213,15 @@ def page_home():
 
     section("swap_horiz", "Rebalance plan" if in_window else f"Plan for {reb.strftime('%d %b')} (preview)")
     st.markdown('<div class="kt-act">' + box("sell", "remove_shopping_cart", "Sell", to_sell)
-                + box("buy", "add_shopping_cart", "Buy", buy_labels) + '</div>', unsafe_allow_html=True)
-    if to_buy:
-        st.caption(f"Buy quantities use about {money(slot)} per stock (whole paper portfolio ÷ {top_n}). "
-                   "Add new monthly money in Settings → capital so it is included.")
+                + box("buy", "add_shopping_cart", "Buy (new)", buy_labels) + '</div>', unsafe_allow_html=True)
+    if topups:
+        st.markdown('<div class="kt-act">' + box("buy", "add_circle", "Add more (top-up)", top_labels) + '</div>',
+                    unsafe_allow_html=True)
+    if to_buy or topups or (mk_now and kept):
+        st.caption(f"Each stock's fair share is about {money(slot)} (whole paper portfolio {money(pv)} ÷ {top_n}). "
+                   f"New stocks get a full share; spare money tops up the stocks furthest below their share. "
+                   f"Left in cash for next month: about {money(max(cash_left, 0))}. "
+                   "Add your monthly money in Settings → capital first, so it is counted.")
 
     if no_price:
         status("bad", "warning", "Prices could not be loaded for <b>" + ", ".join(no_price) + "</b>, so the app cannot "
@@ -1239,19 +1265,14 @@ def page_home():
                         n_sold += 1
             st.toast(f"{n_sold} paper sell(s) recorded")
             st.rerun()
-        if to_buy and st.button(f"{'Step 2: r' if to_sell else 'R'}ecord {len(to_buy)} buy(s) as paper trades",
-                                type="primary", width="stretch", icon=":material/add_task:", disabled=bool(to_sell)):
-            added = 0
-            for s in to_buy:
-                px = last_price(data, s)
-                if px:
-                    qty = int(slot // px)
-                    if qty >= 1:
-                        add_paper(s, qty, px, strategy="C")
-                        added += 1
-            st.toast(f"{added} paper trade(s) recorded")
+        n_ord = len(orders) + len(topups)
+        if n_ord and st.button(f"{'Step 2: r' if to_sell else 'R'}ecord {n_ord} buy(s) as paper trades",
+                               type="primary", width="stretch", icon=":material/add_task:", disabled=bool(to_sell)):
+            for s_, q, px in orders + topups:
+                add_paper(s_, q, px, strategy="C")
+            st.toast(f"{n_ord} paper trade(s) recorded")
             st.rerun()
-        if to_sell and to_buy:
+        if to_sell and n_ord:
             st.caption("Record the sells first; the buy button opens after that, so the money from the sells is counted.")
     if failed:
         st.caption("Could not load: " + ", ".join(failed))
