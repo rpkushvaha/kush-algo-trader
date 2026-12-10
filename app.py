@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.35"
+APP_VERSION = "1.36"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1271,36 +1271,67 @@ def show_details(result, cap, nifty):
         st.caption(f"Daily loss limit was hit on {result['blocked_days']} day(s).")
 
 
+def start_index(data, start):
+    """Position of the first trading day on or after `start` in the backtest's date list (at least 200 days in,
+    so the 200-day average exists)."""
+    if not data:
+        return 200
+    dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
+    return max(200, int(dates.searchsorted(pd.Timestamp(start))))
+
+
 def page_backtest():
     st.caption("Runs A, B and C on the whole stock list with your money rules and costs, "
                "and compares them with simply holding Nifty 50.")
-    period_label = st.selectbox("Data period", ["2 years", "5 years", "10 years", "Old test: 2008–2018",
-                                                "Full test: 2000–2026"], index=2)
-    period = {"2 years": "2y", "5 years": "5y", "10 years": "10y",
-              "Old test: 2008–2018": "2007-01-01:2019-01-01",
-              "Full test: 2000–2026": f"1999-01-01:{today + timedelta(days=1)}"}[period_label]
+    choices = ["1 year", "3 years", "5 years", "10 years", "Old test: 2008–2018", "Full test: 2000–2026", "Custom dates"]
+    if st.session_state.get("bt_period") not in choices:
+        st.session_state["bt_period"] = "10 years"
+    period_label = st.selectbox("Data period", choices, key="bt_period")
+    yrs = {"1 year": 1, "3 years": 3, "5 years": 5, "10 years": 10}
+    if period_label in yrs:
+        start, end = today - timedelta(days=round(365.25 * yrs[period_label])), today
+    elif period_label.startswith("Old"):
+        start, end = datetime(2008, 1, 1).date(), datetime(2018, 12, 31).date()
+    elif period_label.startswith("Full"):
+        start, end = datetime(2000, 1, 1).date(), today
+    else:
+        c1, c2 = st.columns(2)
+        start = c1.date_input("From", value=today - timedelta(days=365 * 3), min_value=datetime(2000, 1, 1).date(),
+                              max_value=today, key="bt_from", format="DD/MM/YYYY")
+        end = c2.date_input("To", value=today, min_value=datetime(2000, 1, 1).date(), max_value=today,
+                            key="bt_to", format="DD/MM/YYYY")
+        if (end - start).days < 90:
+            st.warning("Pick at least 3 months between the two dates.")
+            return
+    # download about 14 extra months before the start, so the 200-day average and the 12-month score are ready on day one
+    period = f"{start - timedelta(days=430)}:{end + timedelta(days=1)}"
     with_tax = st.toggle("After tax (C strategies)", value=True, key="bt_tax",
                          help="Pays short-term 20.8% / long-term 13% (above Rs 1.25 lakh a year) capital-gains tax "
                               "from the portfolio each year, and tax on what is still held at the end.")
     monthly_add = int(st.number_input("Add every month (₹), C strategies", min_value=0, step=1000, value=0,
                                       key="bt_add", help="Fresh money added at each month-end. 0 = one-time investment."))
-    if ":" in period:
-        st.caption("Today's stock list on old prices. Shares listed later are skipped. "
-                   + ("Before Sept 2007 Sensex stands in for Nifty 50 (Yahoo has no older Nifty data). "
-                      "Includes the 2000–03 and 2008 crashes." if period < "2007-10" else "Includes the 2008 crash."))
+    note = f"Test runs from {start:%d %b %Y} to {end:%d %b %Y}."
+    if start.year < 2016:
+        note += " Today's stock list on old prices; shares listed later are skipped."
+    if start < datetime(2008, 9, 1).date():
+        note += " Before Sept 2007 Sensex stands in for Nifty 50 (Yahoo has no older Nifty data)."
+    st.caption(note)
     if st.button("Run all backtests", type="primary", width="stretch", icon=":material/play_arrow:"):
         st.session_state["data_fixed"] = []
         with st.spinner("Downloading data and simulating... this can take 1–2 minutes"):
             data, nifty, mk, failed = load_universe(symbols, period)
+            w = start_index(data, start)
             results = {} if monthly_add else {
-                STRATS[0]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side, exit_mode="target"),
+                STRATS[0]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
+                                        exit_mode="target", warmup=w),
                 STRATS[1]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
-                                        exit_mode="trail", trail_mult=trail_mult),
+                                        exit_mode="trail", trail_mult=trail_mult, warmup=w),
             }
-            results[STRATS[2]] = run_momentum(data, mk, capital, 5, cost_side, tax=with_tax, monthly_add=monthly_add)
+            results[STRATS[2]] = run_momentum(data, mk, capital, 5, cost_side, warmup=w, tax=with_tax,
+                                              monthly_add=monthly_add)
             data100, _, _, failed100 = load_universe(sorted(set(symbols) | set(parse_symbols(NEXT50))), period)
-            results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, vol_score=True, tax=with_tax,
-                                            monthly_add=monthly_add)
+            results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, warmup=start_index(data100, start),
+                                            vol_score=True, tax=with_tax, monthly_add=monthly_add)
             failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital,
                                "add": monthly_add, "tax": with_tax, "period_label": period_label, "xlsx": None}
