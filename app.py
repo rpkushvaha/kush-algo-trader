@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.27"
+APP_VERSION = "1.28"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -358,6 +358,96 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                     if s not in target:
                         target.append(s)
                 pending_target = set(target)
+
+    open_pos = [{
+        "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2), "Qty": h["qty"],
+        "Last close ₹": round(last_close.get(s, h["entry"]), 2),
+        "Open P/L (₹)": round(h["qty"] * (last_close.get(s, h["entry"]) - h["entry"]), 2),
+    } for s, h in holdings.items()]
+    return {"equity": pd.Series(eq_vals, index=dates[warmup:]), "trades": pd.DataFrame(trades),
+            "open": pd.DataFrame(open_pos), "blocked_days": 0}
+
+
+def run_rsi2(data, market_ok, capital, cost_side, max_pos=5, warmup=200, buy_below=10, max_days=10):
+    """TEST (Dec 2026) R. RSI(2) dip-buy (Larry Connors style).
+    At the close: buy stocks above their 200-day average whose 2-day RSI is below 10 (lowest RSI first),
+    up to max_pos holdings of equal size. Sell when the close rises above the 5-day average,
+    or after max_days trading days, or when Nifty falls below its 200-day average. Orders fill at the next open."""
+    if not data:
+        return None
+    dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
+    n = len(dates)
+    if n < warmup + 30:
+        return None
+    A = {}
+    for s, d in data.items():
+        c = d["Close"]
+        ch = c.diff()
+        up = ch.clip(lower=0).ewm(alpha=1 / 2, adjust=False).mean()
+        dn = (-ch.clip(upper=0)).ewm(alpha=1 / 2, adjust=False).mean()
+        rsi = 100 - 100 / (1 + up / dn.replace(0, np.nan))
+        A[s] = {"Open": d["Open"].reindex(dates).to_numpy(dtype=float),
+                "Close": c.reindex(dates).to_numpy(dtype=float),
+                "SMA5": c.rolling(5).mean().reindex(dates).to_numpy(dtype=float),
+                "RSI2": rsi.fillna(100).reindex(dates).to_numpy(dtype=float),
+                "Above200": d["Above200"].astype(float).reindex(dates).fillna(0).to_numpy() > 0.5}
+    mk = (market_ok.astype(float).reindex(dates).ffill().fillna(0).to_numpy() > 0.5) if market_ok is not None else np.ones(n, dtype=bool)
+    cash = float(capital)
+    holdings, last_close, trades, eq_vals = {}, {}, [], []
+    to_sell, to_buy = {}, []
+
+    for i in range(warmup, n):
+        day = dates[i]
+        for s, why in list(to_sell.items()):
+            o = A[s]["Open"][i]
+            if np.isnan(o) or s not in holdings:
+                continue
+            h = holdings.pop(s)
+            to_sell.pop(s)
+            exit_px = o * (1 - cost_side)
+            cash += h["qty"] * exit_px
+            trades.append({
+                "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2),
+                "Exit date": day.date(), "Exit ₹": round(exit_px, 2), "Qty": h["qty"], "Exit reason": why,
+                "P/L (₹)": round(h["qty"] * (exit_px - h["entry"]), 2),
+                "Return %": round((exit_px / h["entry"] - 1) * 100, 2), "Days held": (day - h["entry_date"]).days})
+        if to_buy:
+            total = cash + sum(h["qty"] * last_close.get(s, h["entry"]) for s, h in holdings.items())
+            slot = total / max_pos
+            for s in to_buy:
+                if len(holdings) >= max_pos or s in holdings:
+                    continue
+                o = A[s]["Open"][i]
+                if np.isnan(o):
+                    continue
+                px = o * (1 + cost_side)
+                qty = int(min(slot, cash) // px)
+                if qty < 1:
+                    continue
+                cash -= qty * px
+                holdings[s] = {"qty": qty, "entry": px, "entry_date": day, "bars": 0}
+            to_buy = []
+        for s, h in holdings.items():
+            c = A[s]["Close"][i]
+            if not np.isnan(c):
+                last_close[s] = c
+            h["bars"] += 1
+        eq_vals.append(cash + sum(h["qty"] * last_close.get(s, h["entry"]) for s, h in holdings.items()))
+        if i >= n - 1:
+            continue
+        for s, h in holdings.items():
+            c = A[s]["Close"][i]
+            if not mk[i]:
+                to_sell[s] = "Market filter (cash)"
+            elif not np.isnan(c) and c > A[s]["SMA5"][i]:
+                to_sell[s] = "Close above 5-day avg"
+            elif h["bars"] >= max_days:
+                to_sell[s] = f"Time exit ({max_days} days)"
+        free = max_pos - (len(holdings) - len(to_sell))
+        if mk[i] and free > 0:
+            cands = sorted([(A[s]["RSI2"][i], s) for s in A
+                            if s not in holdings and A[s]["Above200"][i] and A[s]["RSI2"][i] < buy_below])
+            to_buy = [s for _, s in cands[:free]]
 
     open_pos = [{
         "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2), "Qty": h["qty"],
@@ -1136,6 +1226,10 @@ LINE_COLORS = {STRATS[0]: "#94A3B8", STRATS[1]: "#CBD5E1", STRATS[2]: ACC, "Nift
 TEST_CP = "C+. Nifty 100, 8 stocks"
 SHORT[TEST_CP] = TEST_CP
 LINE_COLORS[TEST_CP] = "#F59E0B"
+# TEST (Dec 2026): RSI(2) dip-buy. Remove if it does not beat C.
+TEST_R = "R. RSI(2) dip-buy"
+SHORT[TEST_R] = TEST_R
+LINE_COLORS[TEST_R] = "#A855F7"
 
 
 def show_details(result, cap, nifty):
@@ -1201,6 +1295,7 @@ def page_backtest():
             }
             data100, _, _, failed100 = load_universe(sorted(set(symbols) | set(parse_symbols(NEXT50))), period)
             results[TEST_CP] = run_momentum(data100, mk, capital, 8, cost_side, vol_score=True)
+            results[TEST_R] = run_rsi2(data, mk, capital, cost_side)
             failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital}
     bt = st.session_state.get("bt")
