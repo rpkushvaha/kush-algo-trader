@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.40"
+APP_VERSION = "1.41"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -580,7 +580,7 @@ if not YF_AVAILABLE:
 # ---------- Settings kept in session (survive page switches) ----------
 DEFAULTS = {
     "capital": 50000, "risk": 500, "max_pos": 3, "daily_limit": 1000,
-    "top_n": 8, "use_mf": True,
+    "top_n": 8, "use_mf": True, "monthly_add": 0, "add_from": "",
     "breakout_days": 20, "atr_mult": 2.0, "rr": 2.0, "trail_mult": 3.0,
     "cost_pct": 0.15, "slip_pct": 0.05, "symbols_text": DEFAULT_SYMBOLS, "holidays_text": DEFAULT_HOLIDAYS, "nav": "Home",
 }
@@ -985,6 +985,22 @@ def first_trading_days(y, m, n=3):
     return out
 
 
+def money_added(upto):
+    """Monthly money added automatically: Settings 'add every month' for each month-end rebalance day
+    from the chosen start month up to (and including) the date `upto`."""
+    add = int(st.session_state.get("monthly_add", 0) or 0)
+    start = str(st.session_state.get("add_from") or "")
+    if add <= 0 or len(start) != 7:
+        return 0, 0
+    y, m = int(start[:4]), int(start[5:])
+    n = 0
+    while (y, m) <= (upto.year, upto.month):
+        if last_weekday(y, m) <= upto:
+            n += 1
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return n * add, n
+
+
 def next_rebalance(d):
     lw = last_weekday(d.year, d.month)
     if d > lw:
@@ -1159,7 +1175,8 @@ def page_home():
         return
     chosen = picks[picks["Pick"] != ""]
     # money per stock = starting money + booked profit/loss + open profit/loss, so gains keep working
-    pv = max(0.0, capital + ps["realized"] + ps["open_pl"])
+    added, n_added = money_added(today if in_window else reb)
+    pv = max(0.0, capital + added + ps["realized"] + ps["open_pl"])
     slot = pv / top_n
     if chosen.empty:
         status("bad", "block", "No stock qualifies right now (market filter or no stock in an uptrend). "
@@ -1218,10 +1235,11 @@ def page_home():
         st.markdown('<div class="kt-act">' + box("buy", "add_circle", "Add more (top-up)", top_labels) + '</div>',
                     unsafe_allow_html=True)
     if to_buy or topups or (mk_now and kept):
-        st.caption(f"Each stock's fair share is about {money(slot)} (whole paper portfolio {money(pv)} ÷ {top_n}). "
-                   f"New stocks get a full share; spare money tops up the stocks furthest below their share. "
-                   f"Left in cash for next month: about {money(max(cash_left, 0))}. "
-                   "Add your monthly money in Settings → capital first, so it is counted.")
+        add_note = (f"starting {money(capital)} + {money(added)} added over {n_added} month(s)"
+                    if added else f"starting {money(capital)}")
+        st.caption(f"Each stock's fair share is about {money(slot)}: whole portfolio {money(pv)} "
+                   f"({add_note} + profit/loss) ÷ {top_n}. New stocks get a full share; spare money tops up the "
+                   f"stocks furthest below their share. Left in cash for next month: about {money(max(cash_left, 0))}.")
 
     if no_price:
         status("bad", "warning", "Prices could not be loaded for <b>" + ", ".join(no_price) + "</b>, so the app cannot "
@@ -1250,6 +1268,14 @@ def page_home():
     elif not in_window:
         status("info", "schedule", f"Recording opens on <b>{reb.strftime('%a, %d %b')}</b>. Buying now would use "
                "today's prices, not the month-end prices the strategy was tested on.")
+    if not in_window and (to_sell or orders or topups):
+        st.caption(f"On {reb.strftime('%a, %d %b')} after 3:30 pm these buttons open (prices will be updated then):")
+        if to_sell:
+            st.button(f"Step 1: record {len(to_sell)} sell(s) at the latest close", width="stretch",
+                      icon=":material/remove_shopping_cart:", disabled=True, key="pv_sell")
+        if orders or topups:
+            st.button(f"{'Step 2: r' if to_sell else 'R'}ecord {len(orders) + len(topups)} buy(s) as paper trades",
+                      type="primary", width="stretch", icon=":material/add_task:", disabled=True, key="pv_buy")
     if in_window and prices_ready:
         st.caption("Tip: after 3:30 pm, place these as AMO (after-market) orders in Zerodha; they fill at the next "
                    "morning's open, the same way the backtest assumed.")
@@ -1413,8 +1439,8 @@ def page_backtest():
     with_tax = st.toggle("After tax (C strategies)", value=True, key="bt_tax",
                          help="Pays short-term 20.8% / long-term 13% (above Rs 1.25 lakh a year) capital-gains tax "
                               "from the portfolio each year, and tax on what is still held at the end.")
-    monthly_add = int(st.number_input("Add every month (₹), C strategies", min_value=0, step=1000, value=0,
-                                      key="bt_add", help="Fresh money added at each month-end. 0 = one-time investment."))
+    monthly_add = int(st.number_input("Add every month (₹), C strategies", min_value=0, step=1000,
+                                      value=int(st.session_state.get("monthly_add", 0) or 0), key="bt_add", help="Fresh money added at each month-end. 0 = one-time investment."))
     note = f"Test runs from {start:%d %b %Y} to {end:%d %b %Y}."
     if start.year < 2016:
         note += " Today's stock list on old prices; shares listed later are skipped."
@@ -2256,6 +2282,23 @@ def page_settings():
     c1, c2 = st.columns(2)
     c1.number_input("Capital (₹)", min_value=10000, max_value=10000000, step=5000, key="capital")
     c2.number_input("Momentum: stocks to hold", min_value=3, max_value=15, key="top_n")
+    c5, c6 = st.columns(2)
+    c5.number_input("Add every month (₹)", min_value=0, max_value=1000000, step=1000, key="monthly_add",
+                    help="Added automatically on each month-end rebalance day. No need to change Capital every month.")
+    months = []
+    y, m = today.year - 1, today.month
+    for _ in range(36):
+        months.append(f"{y}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    if st.session_state.get("add_from") not in months:
+        st.session_state["add_from"] = f"{today.year}-{today.month:02d}"
+    c6.selectbox("Starting from month", months, key="add_from",
+                 format_func=lambda v: datetime(int(v[:4]), int(v[5:]), 1).strftime("%b %Y"))
+    if int(st.session_state.monthly_add or 0) > 0:
+        tot, n = money_added(today)
+        st.caption(f"Added so far: {money(tot)} ({n} month-end(s)). Capital stays your starting money; "
+                   "the monthly money is added on top automatically, and any amount that cannot buy a whole share "
+                   "is carried to the next month.")
     st.toggle("Market filter: buy only when Nifty 50 is above its 200-day average", key="use_mf")
 
     section("receipt", "Costs")
