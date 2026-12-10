@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.33"
+APP_VERSION = "1.34"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1435,7 +1435,6 @@ def backtest_report(comp, chart, valid, nifty, info):
         ws.set_column(0, 0, 34)
         ws.set_column(1, 5, 16)
         ws.set_column(3, 3, 16, wb.add_format({"num_format": "#,##0"}))
-        xw.sheets["Equity"].set_column(1, 12, 16, wb.add_format({"num_format": "#,##0"}))
         eq.to_excel(xw, sheet_name="Equity")
         dd.round(2).to_excel(xw, sheet_name="Drawdown %")
         yearly.to_excel(xw, sheet_name="Yearly %")
@@ -1444,8 +1443,7 @@ def backtest_report(comp, chart, valid, nifty, info):
         (opens if len(opens) else pd.DataFrame({"Note": ["Nothing open at the end"]})).to_excel(xw, sheet_name="Open at end", index=False)
         for name in ["Equity", "Drawdown %", "Month-end values", "Yearly %", "Trades", "Open at end"]:
             xw.sheets[name].set_column(0, 0, 14)
-            if name != "Equity":
-                xw.sheets[name].set_column(1, 12, 16)
+            xw.sheets[name].set_column(1, 12, 16, wb.add_format({"num_format": "#,##0"}) if name == "Equity" else None)
             xw.sheets[name].freeze_panes(1, 1)
         n = len(eq)
         colors = [LINE_COLORS.get(c, "#64748B") for c in chart.columns]
