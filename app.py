@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.34"
+APP_VERSION = "1.35"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1377,13 +1377,24 @@ def page_backtest():
             bt["xlsx"] = backtest_report(comp, chart, valid, nifty, info)
         except Exception as e:
             bt["xlsx"] = b""
-            st.caption(f"Report could not be made: {e}")
+            st.caption(f"Excel report could not be made: {e}")
+        try:
+            bt["pdf"] = backtest_pdf(comp, chart, valid, info)
+        except Exception as e:
+            bt["pdf"] = b""
+            st.caption(f"PDF report could not be made: {e}")
+    d1, d2 = st.columns(2)
     if bt["xlsx"]:
-        st.download_button("Download full report (Excel)", bt["xlsx"], icon=":material/download:", width="stretch",
+        d1.download_button("Excel report", bt["xlsx"], icon=":material/table_view:", width="stretch",
                            file_name=f"kush_backtest_{first.index[0]:%Y}-{first.index[-1]:%Y}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-        st.caption("Summary with charts, daily values, falls, year-by-year returns, month-end values, "
-                   "every trade and open positions. Opens in Excel or Google Sheets.")
+    if bt.get("pdf"):
+        d2.download_button("PDF report", bt["pdf"], icon=":material/picture_as_pdf:", width="stretch",
+                           file_name=f"kush_backtest_{first.index[0]:%Y}-{first.index[-1]:%Y}.pdf",
+                           mime="application/pdf")
+    if bt["xlsx"] or bt.get("pdf"):
+        st.caption("Full result: settings, results, charts, year-by-year returns and every trade. "
+                   "Excel also has daily and month-end values for your own analysis.")
 
     pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
@@ -1470,6 +1481,119 @@ def backtest_report(comp, chart, valid, nifty, info):
         yc.set_legend({"position": "bottom"})
         yc.set_size({"width": 900, "height": 420})
         ws.insert_chart(top + 44, 0, yc)
+    return buf.getvalue()
+
+
+def backtest_pdf(comp, chart, valid, info):
+    """The same backtest result as a printable PDF: settings, results, three charts, year-by-year returns,
+    every trade and the positions still open."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from reportlab.lib import colors as rl
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, PageBreak
+
+    def clean(v):
+        return str(v).replace("₹", "Rs")
+
+    names = {c: SHORT.get(c, c.replace(" buy & hold", "")) for c in chart.columns}
+    cols = [LINE_COLORS.get(c, "#64748B") for c in chart.columns]
+
+    def fig_img(fig, h_mm=85):
+        b = io.BytesIO()
+        fig.savefig(b, format="png", dpi=160, bbox_inches="tight")
+        plt.close(fig)
+        b.seek(0)
+        return Image(b, width=180 * mm, height=h_mm * mm)
+
+    def style_ax(ax, title):
+        ax.set_title(title, fontsize=11, loc="left", fontweight="bold")
+        ax.grid(alpha=0.25)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        ax.legend(fontsize=7, frameon=False, ncol=3, loc="upper left")
+
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    for c, col in zip(chart.columns, cols):
+        ax.plot(chart.index, chart[c], color=col, lw=1.3, label=names[c])
+    if chart.max().max() / max(chart.min().min(), 1) > 20:
+        ax.set_yscale("log")
+    ax.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:,.0f}"))
+    style_ax(ax, "Portfolio value (Rs)")
+    img_eq = fig_img(fig)
+
+    dd = (chart / chart.cummax() - 1) * 100
+    fig, ax = plt.subplots(figsize=(9, 3.6))
+    for c, col in zip(chart.columns, cols):
+        ax.plot(dd.index, dd[c], color=col, lw=1.1, label=names[c])
+    style_ax(ax, "Fall from the last peak (%)")
+    img_dd = fig_img(fig, 72)
+
+    years = {}
+    for c in chart.columns:
+        ser = chart[c].dropna()
+        ye = ser.groupby(ser.index.year).last()
+        years[names[c]] = ((ye / ye.shift(1).fillna(ser.iloc[0]) - 1) * 100).round(1)
+    yearly = pd.DataFrame(years)
+    fig, ax = plt.subplots(figsize=(9, 3.8))
+    w = 0.8 / max(len(yearly.columns), 1)
+    x = np.arange(len(yearly))
+    for k, (c, col) in enumerate(zip(yearly.columns, cols)):
+        ax.bar(x + k * w - 0.4 + w / 2, yearly[c].fillna(0), width=w, color=col, label=c)
+    ax.set_xticks(x)
+    ax.set_xticklabels(yearly.index, rotation=90, fontsize=7)
+    ax.axhline(0, color="#334155", lw=0.8)
+    style_ax(ax, "Return by year (%)")
+    img_yr = fig_img(fig, 76)
+
+    ss = getSampleStyleSheet()
+    h1, h2, body = ss["Title"], ss["Heading2"], ss["BodyText"]
+    small = ss["BodyText"].clone("small", fontSize=7.5, leading=9)
+
+    def table(df, font=8, widths=None):
+        data = [[clean(c) for c in df.columns]] + [[clean("" if pd.isna(v) else v) for v in row] for row in df.values]
+        t = Table(data, repeatRows=1, colWidths=widths)
+        t.setStyle(TableStyle([
+            ("FONT", (0, 0), (-1, -1), "Helvetica", font), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", font),
+            ("BACKGROUND", (0, 0), (-1, 0), rl.HexColor("#0B1B3A")), ("TEXTCOLOR", (0, 0), (-1, 0), rl.white),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [rl.white, rl.HexColor("#F1F5F9")]),
+            ("GRID", (0, 0), (-1, -1), 0.25, rl.HexColor("#CBD5E1")),
+            ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+        ]))
+        return t
+
+    story = [Paragraph("Kush Algo Trader - backtest report", h1)]
+    story += [table(pd.DataFrame(list(info.items()), columns=["Setting", "Value"]), 8, [62 * mm, 118 * mm]), Spacer(1, 6 * mm)]
+    story += [Paragraph("Result", h2), table(comp, 8.5), Spacer(1, 5 * mm), img_eq]
+    story += [PageBreak(), img_dd, Spacer(1, 4 * mm), img_yr, PageBreak()]
+    yt = yearly.reset_index().rename(columns={"index": "Year"})
+    yt.columns = ["Year"] + list(yearly.columns)
+    story += [Paragraph("Return by year (%)", h2), table(yt, 8)]
+    for k, r in valid.items():
+        tr = r.get("trades")
+        if tr is not None and len(tr):
+            story += [PageBreak(), Paragraph(f"Trades: {SHORT[k]} ({len(tr)})", h2), table(tr, 6.5)]
+    opens = [r["open"].assign(Strategy=SHORT[k]) for k, r in valid.items() if r.get("open") is not None and len(r["open"])]
+    if opens:
+        od = pd.concat(opens, ignore_index=True)
+        od = od[["Strategy"] + [c for c in od.columns if c != "Strategy"]]
+        story += [PageBreak(), Paragraph("Still open at the end", h2), table(od, 7)]
+    story += [Spacer(1, 6 * mm), Paragraph(
+        "Limitations: today's Nifty 50 / Nifty 100 lists are used for the past (results look better than reality), "
+        "dividend-adjusted Yahoo prices, simple cost estimate. Past results do not guarantee future results. "
+        "Paper / research only, not investment advice.", small)]
+
+    def footer(cv, doc):
+        cv.setFont("Helvetica", 7)
+        cv.setFillColor(rl.HexColor("#64748B"))
+        cv.drawString(15 * mm, 8 * mm, f"Kush Algo Trader v{APP_VERSION}")
+        cv.drawRightString(195 * mm, 8 * mm, f"Page {doc.page}")
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm, bottomMargin=14 * mm,
+                      title="Kush Algo Trader - backtest report").build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
 
 
