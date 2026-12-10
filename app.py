@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.38"
+APP_VERSION = "1.39"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -24,14 +24,17 @@ DEFAULT_SYMBOLS = (
     "SUNPHARMA, TATACONSUM, TATASTEEL, TCS, TECHM, TITAN, TMPV, TRENT, ULTRACEMCO"
 )
 
-# Nifty Next 50 (list as of 30 Mar 2026). Added to the Nifty 50 list to make the Nifty 100 that strategy C+ uses.
+# Nifty Next 50 after NSE's review effective 30 Sep 2026 (in: Hitachi Energy, Polycab, Vedanta Aluminium,
+# Vodafone Idea, Wipro; out: Indian Hotels, Lodha, REC, Shree Cement, United Spirits). NSE changes it every Mar and Sep.
+# Added to the Nifty 50 list to make the Nifty 100 that strategy C+ uses.
 NEXT50 = (
     "ABB, ADANIENSOL, ADANIGREEN, ADANIPOWER, AMBUJACEM, BAJAJHLDNG, BANKBARODA, BOSCHLTD, BPCL, BRITANNIA, "
     "CANBK, CGPOWER, CHOLAFIN, CUMMINSIND, DIVISLAB, DLF, DMART, ENRIN, GAIL, GODREJCP, HAL, HDFCAMC, HINDZINC, "
-    "HYUNDAI, INDHOTEL, IOC, IRFC, JINDALSTEL, LODHA, LTIM, MAZDOCK, MOTHERSON, MUTHOOTFIN, PFC, PIDILITIND, PNB, "
-    "RECLTD, SHREECEM, SIEMENS, SOLARINDS, TATACAP, TATAPOWER, TMCV, TORNTPHARM, TVSMOTOR, UNIONBANK, UNITDSPR, "
-    "VBL, VEDL, ZYDUSLIFE"
+    "HYUNDAI, IDEA, IOC, IRFC, JINDALSTEL, LTIM, MAZDOCK, MOTHERSON, MUTHOOTFIN, PFC, PIDILITIND, PNB, "
+    "POLYCAB, POWERINDIA, SIEMENS, SOLARINDS, TATACAP, TATAPOWER, TMCV, TORNTPHARM, TVSMOTOR, UNIONBANK, "
+    "VAML, VBL, VEDL, WIPRO, ZYDUSLIFE"
 )
+LISTS_DATE = datetime(2026, 9, 30).date()   # when the Nifty 50 / Next 50 lists above were last checked
 
 # NSE weekday trading holidays (equity). Add next year's list in Settings when NSE publishes it.
 DEFAULT_HOLIDAYS = (
@@ -997,6 +1000,43 @@ def last_price(data, sym):
     return None
 
 
+def split_warnings(data, trades):
+    """Open positions whose price is less than half or more than double the entry: usually a split, bonus or
+    demerger that Yahoo has adjusted, which makes the paper quantity wrong."""
+    out = []
+    for t in trades:
+        px = last_price(data, t["Symbol"])
+        if px and t["Entry ₹"] and not (0.5 <= px / t["Entry ₹"] <= 2.0):
+            out.append(t["Symbol"])
+    return out
+
+
+def tax_view(paper):
+    """Booked profit by Indian financial year, split short-term (held up to 1 year) and long-term, with a rough tax."""
+    rows = {}
+    for t in paper:
+        if t["Status"] != "Closed" or t["P/L (₹)"] is None:
+            continue
+        try:
+            d_in = datetime.strptime(str(t["Date"])[:10], "%Y-%m-%d").date()
+            d_out = datetime.strptime(str(t["Exit date"])[:10], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        fy = d_out.year if d_out.month >= 4 else d_out.year - 1
+        r = rows.setdefault(fy, [0.0, 0.0])
+        r[0 if (d_out - d_in).days <= 365 else 1] += float(t["P/L (₹)"])
+    out = []
+    for fy in sorted(rows):
+        st_g, lt_g = rows[fy]
+        if st_g < 0 and lt_g > 0:
+            use = min(lt_g, -st_g)
+            st_g, lt_g = st_g + use, lt_g - use
+        tax = max(0.0, st_g) * 0.208 + max(0.0, lt_g - 125000) * 0.13
+        out.append({"Financial year": f"{fy}-{str(fy + 1)[-2:]}", "Short-term P/L ₹": round(rows[fy][0]),
+                    "Long-term P/L ₹": round(rows[fy][1]), "Rough tax ₹": round(tax)})
+    return pd.DataFrame(out)
+
+
 def paper_summary(data):
     paper = st.session_state.paper
     invested = open_pl = realized = 0.0
@@ -1132,7 +1172,10 @@ def page_home():
     # What the paper portfolio should change on rebalance day
     open_c = [t for t in st.session_state.paper if t["Status"] == "Open" and t.get("Strategy") == "C"]
     keep_zone = set(picks.loc[picks["Rank"].notna() & (picks["Rank"].fillna(999).astype(int) <= 2 * top_n), "Symbol"])
-    to_sell = [t["Symbol"] for t in open_c if (not mk_now) or t["Symbol"] not in keep_zone]
+    no_price = [t["Symbol"] for t in open_c if last_price(data, t["Symbol"]) is None]
+    # never tell the user to sell a stock only because its prices failed to load
+    to_sell = [t["Symbol"] for t in open_c if t["Symbol"] not in no_price
+               and ((not mk_now) or t["Symbol"] not in keep_zone)]
     held = {t["Symbol"] for t in open_c}
     free_slots = max(0, top_n - (len(held) - len(set(to_sell))))
     to_buy = [s for s in chosen["Symbol"] if s not in held][:free_slots]
@@ -1154,8 +1197,23 @@ def page_home():
         st.caption(f"Buy quantities use about {money(slot)} per stock (whole paper portfolio ÷ {top_n}). "
                    "Add new monthly money in Settings → capital so it is included.")
 
+    if no_price:
+        status("bad", "warning", "Prices could not be loaded for <b>" + ", ".join(no_price) + "</b>, so the app cannot "
+               "rank them. Do not sell them on this basis: tap Refresh on the Scanner page and check again. "
+               "If a stock left the Nifty 100, update the list in Settings.")
+    if ok is None and use_mf:
+        status("bad", "warning", "Nifty 50 data did not load, so the market filter is unknown. "
+               "Do not trade until it loads (tap Refresh on the Scanner page).")
+    odd = split_warnings(data, open_c)
+    if odd:
+        status("bad", "call_split", "Big price change since entry for <b>" + ", ".join(odd) + "</b>. If there was a split, "
+               "bonus or demerger, fix the quantity on the Paper page (Adjust for split / bonus) before trading.")
+    if today > LISTS_DATE + timedelta(days=200):
+        status("info", "update", f"The Nifty 50 / Next 50 lists were last checked on {LISTS_DATE:%d %b %Y}. NSE changes them "
+               "every March and September; check the latest list (Settings → Stock list).")
     after_close = now.hour * 60 + now.minute >= 15 * 60 + 30
-    prices_ready = not (today == month_end and (dd is None or dd < today or not after_close))
+    prices_ready = not (today == month_end and (dd is None or dd < today or not after_close)) \
+        and not (ok is None and use_mf)
     if in_window and today == month_end and not after_close:
         status("info", "schedule", "Recording opens at <b>3:30 pm today</b>, after the market closes. "
                "Before that the prices are still moving and the list can change.")
@@ -1169,8 +1227,20 @@ def page_home():
     if in_window and prices_ready:
         st.caption("Tip: after 3:30 pm, place these as AMO (after-market) orders in Zerodha; they fill at the next "
                    "morning's open, the same way the backtest assumed.")
-        if to_buy and st.button(f"Record {len(to_buy)} buy(s) as paper trades", type="primary", width="stretch",
-                                icon=":material/add_task:"):
+        if to_sell and st.button(f"Step 1: record {len(to_sell)} sell(s) at the latest close", width="stretch",
+                                 icon=":material/remove_shopping_cart:"):
+            n_sold = 0
+            for t in st.session_state.paper:
+                if t["Status"] == "Open" and t.get("Strategy") == "C" and t["Symbol"] in to_sell:
+                    px = last_price(data, t["Symbol"])
+                    if px:
+                        t["Status"], t["Exit date"], t["Exit ₹"] = "Closed", str(today), round(px, 2)
+                        t["P/L (₹)"] = round((px - t["Entry ₹"]) * t["Qty"], 2)
+                        n_sold += 1
+            st.toast(f"{n_sold} paper sell(s) recorded")
+            st.rerun()
+        if to_buy and st.button(f"{'Step 2: r' if to_sell else 'R'}ecord {len(to_buy)} buy(s) as paper trades",
+                                type="primary", width="stretch", icon=":material/add_task:", disabled=bool(to_sell)):
             added = 0
             for s in to_buy:
                 px = last_price(data, s)
@@ -1181,8 +1251,8 @@ def page_home():
                         added += 1
             st.toast(f"{added} paper trade(s) recorded")
             st.rerun()
-        if to_sell:
-            st.caption("Close the 'Sell' stocks on the Paper page first.")
+        if to_sell and to_buy:
+            st.caption("Record the sells first; the buy button opens after that, so the money from the sells is counted.")
     if failed:
         st.caption("Could not load: " + ", ".join(failed))
 
@@ -1688,6 +1758,24 @@ def page_paper():
                         t["P/L (₹)"] = round((px - t["Entry ₹"]) * t["Qty"], 2)
                         st.rerun()
 
+        odd = split_warnings(data, open_trades)
+        if odd:
+            status("bad", "call_split", "Price is now less than half or more than double the entry for <b>"
+                   + ", ".join(odd) + "</b>. If the company did a split, bonus or demerger, adjust it below.")
+        with st.expander("Adjust for split / bonus"):
+            st.caption("Example: a 1-to-5 split or a 4:1 bonus gives 5 shares for every 1 share, so enter 5. "
+                       "Quantity is multiplied and the entry price divided, so your money stays the same.")
+            labels_sp = {t["ID"]: f"#{t['ID']} {t['Symbol']} × {t['Qty']} @ ₹{t['Entry ₹']}" for t in open_trades}
+            sp_id = st.selectbox("Position", list(labels_sp.keys()), format_func=lambda x: labels_sp[x], key="sp_id")
+            sp_r = st.number_input("New shares for every 1 old share", min_value=0.01, value=2.0, step=0.5, key="sp_r")
+            if st.button("Adjust", width="stretch", icon=":material/call_split:"):
+                for t in paper:
+                    if t["ID"] == sp_id:
+                        t["Qty"] = int(round(t["Qty"] * sp_r))
+                        t["Entry ₹"] = round(t["Entry ₹"] / sp_r, 2)
+                st.toast("Position adjusted")
+                st.rerun()
+
         with st.expander("Remove an entry added by mistake"):
             st.caption("This deletes the entry completely (no profit or loss is booked). "
                        "Use it only for entries that should never have been recorded.")
@@ -1698,6 +1786,14 @@ def page_paper():
                 st.session_state.paper = [t for t in paper if t["ID"] not in set(rm_ids)]
                 st.toast(f"{len(rm_ids)} entr{'y' if len(rm_ids) == 1 else 'ies'} removed")
                 st.rerun()
+
+    tv = tax_view(paper)
+    if not tv.empty:
+        with st.expander("Tax view (booked profit by financial year)"):
+            st.dataframe(tv, width="stretch", hide_index=True)
+            st.caption("Short-term = held up to 1 year (20% + cess). Long-term = more than 1 year (12.5% + cess, "
+                       "first ₹1.25 lakh a year free). Rough guide for paper trades; for real trades use your "
+                       "broker's tax P&L report and a CA.")
 
     with st.form("add_paper", clear_on_submit=True):
         st.markdown("**Add a position**")
@@ -2174,8 +2270,9 @@ def page_settings():
 
     with st.expander("Stock list (Nifty 50)"):
         st.text_area("NSE symbols, comma separated", height=200, key="symbols_text")
-        st.caption("Check the latest list on niftyindices.com. Symbols that fail to load are skipped. "
-                   "The Nifty Next 50 is added automatically for strategy C+.")
+        st.caption(f"Check the latest list on niftyindices.com. Symbols that fail to load are skipped. "
+                   f"The Nifty Next 50 (as of {LISTS_DATE:%d %b %Y}) is added automatically for strategy C+. "
+                   "NSE changes both lists every March and September.")
 
     section("menu_book", "How the strategies work")
     with st.expander("C+. Monthly momentum, Nifty 100 (main strategy)"):
