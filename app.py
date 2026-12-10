@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.44"
+APP_VERSION = "1.45"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -697,8 +697,37 @@ atr_mult = float(st.session_state.atr_mult)
 rr = float(st.session_state.rr)
 trail_mult = float(st.session_state.trail_mult)
 cost_side = (float(st.session_state.cost_pct) + float(st.session_state.slip_pct)) / 100
-symbols = parse_symbols(st.session_state.symbols_text)
-live_syms = sorted(set(symbols) | set(parse_symbols(NEXT50)))   # Nifty 100 for strategy C+
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_index_lists():
+    """Current Nifty 50 and Nifty Next 50 members from niftyindices.com (NSE's index site), checked once a day.
+    NSE changes these lists every March and September; if the site cannot be reached the built-in lists are used."""
+    out = {"ok": False, "n50": [], "nn50": [], "checked": datetime.now(IST).strftime("%d %b %Y, %I:%M %p")}
+    try:
+        import requests
+        headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) "
+                                 "Chrome/124.0 Mobile Safari/537.36"}
+        got = {}
+        for key, name in (("n50", "ind_nifty50list.csv"), ("nn50", "ind_niftynext50list.csv")):
+            r = requests.get(f"https://niftyindices.com/IndexConstituent/{name}", headers=headers, timeout=6)
+            r.raise_for_status()
+            df = pd.read_csv(io.StringIO(r.text))
+            col = next(c for c in df.columns if c.strip().lower() == "symbol")
+            got[key] = [str(x).strip().upper() for x in df[col].dropna() if str(x).strip()]
+        if 45 <= len(got["n50"]) <= 55 and 45 <= len(got["nn50"]) <= 55:
+            out.update(ok=True, **got)
+    except Exception:
+        pass
+    return out
+
+
+index_lists = fetch_index_lists()
+# Nifty 50: NSE's live list, unless you typed your own list in Settings
+if index_lists["ok"] and st.session_state.symbols_text == DEFAULT_SYMBOLS:
+    symbols = index_lists["n50"]
+else:
+    symbols = parse_symbols(st.session_state.symbols_text)
+next50 = index_lists["nn50"] if index_lists["ok"] else parse_symbols(NEXT50)
+live_syms = sorted(set(symbols) | set(next50))   # Nifty 100 for strategy C+
 today = datetime.now(IST).date()
 
 if "paper" not in st.session_state:
@@ -1278,7 +1307,7 @@ def page_home():
     if odd:
         status("bad", "call_split", "Big price change since entry for <b>" + ", ".join(odd) + "</b>. If there was a split, "
                "bonus or demerger, fix the quantity on the Paper page (Adjust for split / bonus) before trading.")
-    if today > LISTS_DATE + timedelta(days=200):
+    if not index_lists["ok"] and today > LISTS_DATE + timedelta(days=200):
         status("info", "update", f"The Nifty 50 / Next 50 lists were last checked on {LISTS_DATE:%d %b %Y}. NSE changes them "
                "every March and September; check the latest list (Settings → Stock list).")
     after_close = now.hour * 60 + now.minute >= 15 * 60 + 30
@@ -1487,7 +1516,7 @@ def page_backtest():
             }
             results[STRATS[2]] = run_momentum(data, mk, capital, 5, cost_side, warmup=w, tax=with_tax,
                                               monthly_add=monthly_add)
-            data100, _, _, failed100 = load_universe(sorted(set(symbols) | set(parse_symbols(NEXT50))), period)
+            data100, _, _, failed100 = load_universe(live_syms, period)
             results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, warmup=start_index(data100, start),
                                             vol_score=True, tax=with_tax, monthly_add=monthly_add)
             failed = sorted(set(failed) | set(failed100))
@@ -2361,9 +2390,15 @@ def page_settings():
 
     with st.expander("Stock list (Nifty 50)"):
         st.text_area("NSE symbols, comma separated", height=200, key="symbols_text")
-        st.caption(f"Check the latest list on niftyindices.com. Symbols that fail to load are skipped. "
-                   f"The Nifty Next 50 (as of {LISTS_DATE:%d %b %Y}) is added automatically for strategy C+. "
-                   "NSE changes both lists every March and September.")
+        if index_lists["ok"]:
+            st.caption(f"Lists come from NSE (niftyindices.com) automatically, checked {index_lists['checked']}. "
+                       "When NSE changes them (every March and September) the app follows on its own. "
+                       + ("You have typed your own Nifty 50 list here, so that one is used; clear your changes "
+                          "(restore the original text) to follow NSE again." if st.session_state.symbols_text != DEFAULT_SYMBOLS
+                          else "The text below is only a backup used when NSE cannot be reached."))
+        else:
+            st.caption(f"NSE's site could not be reached, so the built-in lists (checked {LISTS_DATE:%d %b %Y}) are used. "
+                       "The app tries NSE again every day. Symbols that fail to load are skipped.")
 
     section("menu_book", "How the strategies work")
     with st.expander("C+. Monthly momentum, Nifty 100 (main strategy)"):
