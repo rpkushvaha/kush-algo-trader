@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.36"
+APP_VERSION = "1.37"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1024,11 +1024,11 @@ def add_paper(sym, qty, entry, stop=None, target=None, strategy="Manual"):
     })
 
 
-def picks_html(df):
+def picks_html(df, slot):
     rows = ""
     for _, r in df.iterrows():
         ch = r["6M return %"]
-        qty = int((capital / top_n) // r["Close ₹"]) if r["Close ₹"] else 0
+        qty = int(slot // r["Close ₹"]) if r["Close ₹"] else 0
         buy = f"{qty} sh · {money(qty * r['Close ₹'])}" if qty else "too costly for one slot"
         rows += (f'<div class="kt-row"><div class="kt-rank">{int(r["Rank"])}</div>'
                  f'<div><div class="kt-sym">{r["Symbol"]}</div><div class="kt-meta">₹{r["Close ₹"]:,.2f} · {buy}</div></div>'
@@ -1118,11 +1118,16 @@ def page_home():
         st.info("No data for picks.")
         return
     chosen = picks[picks["Pick"] != ""]
+    # money per stock = starting money + booked profit/loss + open profit/loss, so gains keep working
+    pv = max(0.0, capital + ps["realized"] + ps["open_pl"])
+    slot = pv / top_n
     if chosen.empty:
-        status("bad", "block", "No stock qualifies right now (market filter or no stock in an uptrend). Stay in cash.")
-        return
-    st.markdown(picks_html(chosen), unsafe_allow_html=True)
-    st.caption(f"Slot size about {money(capital / top_n)} (capital ÷ {top_n}).")
+        status("bad", "block", "No stock qualifies right now (market filter or no stock in an uptrend). "
+               "Rules say: sell everything you hold for this strategy and wait in cash.")
+    else:
+        st.markdown(picks_html(chosen, slot), unsafe_allow_html=True)
+        st.caption(f"Money per stock about {money(slot)}: whole paper portfolio {money(pv)} "
+                   f"(starting {money(capital)} + profit/loss so far) ÷ {top_n}.")
 
     # What the paper portfolio should change on rebalance day
     open_c = [t for t in st.session_state.paper if t["Status"] == "Open" and t.get("Strategy") == "C"]
@@ -1161,7 +1166,7 @@ def page_home():
             for s in to_buy:
                 px = last_price(data, s)
                 if px:
-                    qty = int((capital / top_n) // px)
+                    qty = int(slot // px)
                     if qty >= 1:
                         add_paper(s, qty, px, strategy="C")
                         added += 1
