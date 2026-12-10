@@ -12,7 +12,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.37"
+APP_VERSION = "1.38"
 APP_DATE = "10 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1137,13 +1137,22 @@ def page_home():
     free_slots = max(0, top_n - (len(held) - len(set(to_sell))))
     to_buy = [s for s in chosen["Symbol"] if s not in held][:free_slots]
 
+    buy_labels = []
+    for s_ in to_buy:
+        px = last_price(data, s_)
+        q = int(slot // px) if px else 0
+        buy_labels.append(f"{s_} · {q} sh · {money(q * px)}" if q else f"{s_} · too costly")
+
     def box(kind, icon, label, items):
         inner = "".join(f'<span class="kt-chip">{x}</span>' for x in items) or '<div class="kt-none">Nothing</div>'
         return (f'<div class="kt-box {kind}"><div class="kt-lab"><span class="ms">{icon}</span>{label}</div>{inner}</div>')
 
     section("swap_horiz", "Rebalance plan" if in_window else f"Plan for {reb.strftime('%d %b')} (preview)")
     st.markdown('<div class="kt-act">' + box("sell", "remove_shopping_cart", "Sell", to_sell)
-                + box("buy", "add_shopping_cart", "Buy", to_buy) + '</div>', unsafe_allow_html=True)
+                + box("buy", "add_shopping_cart", "Buy", buy_labels) + '</div>', unsafe_allow_html=True)
+    if to_buy:
+        st.caption(f"Buy quantities use about {money(slot)} per stock (whole paper portfolio ÷ {top_n}). "
+                   "Add new monthly money in Settings → capital so it is included.")
 
     after_close = now.hour * 60 + now.minute >= 15 * 60 + 30
     prices_ready = not (today == month_end and (dd is None or dd < today or not after_close))
