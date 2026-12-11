@@ -13,7 +13,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.0.2"
 APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1668,6 +1668,7 @@ def robustness_section(bt, valid, cap):
         st.caption("Time-weighted return in each period of this test (crash windows are not annualised meaningfully "
                    "when shorter than a year; compare the two columns).")
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    bt["periods"] = pd.DataFrame(rows)
     st.caption("Sensitivity: does C+ still work if costs are higher or the settings are a little different? "
                "A strong strategy should not depend on one lucky setting. Results are for checking only; "
                "the app's settings are not changed by them.")
@@ -1701,10 +1702,77 @@ def robustness_section(bt, valid, cap):
                     one(f"{days}-day market filter", market_ok=market_filter(nifty, days))
                 one("No market filter", market_ok=None)
         bt["sens"] = pd.DataFrame(out)
+        bt["xlsx"] = bt["pdf"] = bt["robust_files"] = None   # rebuild the reports so they include these results
+        st.rerun()
     if bt.get("sens") is not None:
         st.dataframe(bt["sens"], width="stretch", hide_index=True)
         st.caption("If small changes swing the result a lot, trust the strategy less. Higher slippage shows what "
                    "happens when orders fill at worse prices, e.g. in a volatile market.")
+        if bt.get("robust_files") is None:
+            try:
+                bt["robust_files"] = robustness_files(bt)
+            except Exception as e:
+                bt["robust_files"] = (b"", b"")
+                st.caption(f"Download files could not be made: {e}")
+        xl, pdf = bt["robust_files"]
+        d1, d2 = st.columns(2)
+        stamp = datetime.now(IST).strftime("%Y%m%d")
+        if xl:
+            d1.download_button("Excel", xl, icon=":material/table_view:", width="stretch",
+                               file_name=f"kush_robustness_{stamp}.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", key="rb_xl")
+        if pdf:
+            d2.download_button("PDF", pdf, icon=":material/picture_as_pdf:", width="stretch",
+                               file_name=f"kush_robustness_{stamp}.pdf", mime="application/pdf", key="rb_pdf")
+        st.caption("These results are also inside the full Excel / PDF report above.")
+
+
+def robustness_files(bt):
+    """Sensitivity and period results as a small Excel file and a one-page PDF."""
+    info = pd.DataFrame([("Data period", bt.get("period_label", "")), ("Starting money (Rs)", bt.get("capital")),
+                         ("Added every month (Rs)", bt.get("add", 0)), ("After tax", "Yes" if bt.get("tax") else "No"),
+                         ("App version", APP_VERSION), ("Made on", datetime.now(IST).strftime("%d %b %Y, %I:%M %p")),
+                         ("Status", "UNVERIFIED - today's index lists used for the past")], columns=["Setting", "Value"])
+    sens = bt.get("sens", pd.DataFrame())
+    per = bt.get("periods", pd.DataFrame())
+    xb = io.BytesIO()
+    with pd.ExcelWriter(xb, engine="xlsxwriter") as xw:
+        info.to_excel(xw, sheet_name="Settings", index=False)
+        sens.to_excel(xw, sheet_name="Sensitivity", index=False)
+        if len(per):
+            per.to_excel(xw, sheet_name="Periods", index=False)
+        for ws in xw.sheets.values():
+            ws.set_column(0, 0, 48)
+            ws.set_column(1, 6, 16)
+    from reportlab.lib import colors as rl
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.lib.units import mm
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+    ss = getSampleStyleSheet()
+
+    def table(df):
+        data = [[str(c).replace("₹", "Rs") for c in df.columns]] + \
+               [[("" if pd.isna(v) else str(v)).replace("₹", "Rs") for v in row] for row in df.values]
+        t = Table(data, repeatRows=1)
+        t.setStyle(TableStyle([
+            ("FONT", (0, 0), (-1, -1), "Helvetica", 8.5), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 8.5),
+            ("BACKGROUND", (0, 0), (-1, 0), rl.HexColor("#0B1B3A")), ("TEXTCOLOR", (0, 0), (-1, 0), rl.white),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [rl.white, rl.HexColor("#F1F5F9")]),
+            ("GRID", (0, 0), (-1, -1), 0.25, rl.HexColor("#CBD5E1"))]))
+        return t
+    story = [Paragraph("Kush Algo Trader - C+ robustness checks", ss["Title"]), table(info), Spacer(1, 6 * mm),
+             Paragraph("Sensitivity (same test, one setting changed at a time)", ss["Heading2"]), table(sens)]
+    if len(per):
+        story += [Spacer(1, 6 * mm), Paragraph("Return in each period (time-weighted, % a year)", ss["Heading2"]),
+                  table(per)]
+    story += [Spacer(1, 6 * mm), Paragraph(
+        "If small changes swing the result a lot, trust the strategy less. Settings are not tuned on these results. "
+        "Results use today's index lists for the past (survivorship bias) and are not validated.", ss["BodyText"])]
+    pb = io.BytesIO()
+    SimpleDocTemplate(pb, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm,
+                      bottomMargin=14 * mm, title="Kush Algo Trader - robustness").build(story)
+    return xb.getvalue(), pb.getvalue()
 
 
 def start_index(data, start):
