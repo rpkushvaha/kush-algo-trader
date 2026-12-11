@@ -4,6 +4,7 @@ import numpy as np
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import json, zlib, base64, io
+import kush_calc as kc
 
 try:
     import yfinance as yf
@@ -12,8 +13,8 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "1.45"
-APP_DATE = "10 Dec 2026"
+APP_VERSION = "2.0"
+APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
 DEFAULT_SYMBOLS = (
@@ -122,8 +123,9 @@ def add_indicators(df, breakout_days):
     return d
 
 
-def market_filter(nifty_df):
-    sma = nifty_df["Close"].rolling(200).mean()
+def market_filter(nifty_df, days=200):
+    """True when the index closes above its `days`-day simple moving average (decided at the close)."""
+    sma = nifty_df["Close"].rolling(days).mean()
     return nifty_df["Close"] > sma
 
 
@@ -266,20 +268,25 @@ def run_backtest(data, market_ok, capital, risk, max_pos, daily_limit, atr_mult,
 
 
 def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_score=False, every=1, tax=False,
-                 monthly_add=0):
-    """Monthly momentum rotation.
-    On the last trading day of each month (at the close), rank stocks that are above their 200-day average
-    by 6-month return. Hold the top N in equal amounts. A holding is kept while it stays in the top 2N
-    (reduces churn and costs). If Nifty 50 is below its 200-day average, move to cash.
-    Orders are executed at the next day's open.
-    vol_score=True (TEST C+): score = average of 6- and 12-month return, each divided by 1-year volatility.
-    every=6/12 (TEST): re-rank only every 6 or 12 months (June/Dec or Dec). The market filter is still checked
-    every month-end, and after a cash period the portfolio is bought back at the next month-end.
-    tax=True: Indian capital-gains tax at today's rates is paid from the portfolio once each financial year ends
-    (short-term 20% + cess; long-term 12.5% + cess above Rs 1.25 lakh a year; losses set off and carried forward),
-    plus tax on everything still held at the end, as if sold.
-    monthly_add: fresh money added at each month-end; at the next open it buys new picks and tops up holdings
-    that are below an equal share (nothing is sold to rebalance)."""
+                 monthly_add=0, charges=False, slip=0.0005):
+    """Monthly momentum rotation (strategies C and C+). Formulas are listed in Settings → How the strategies work.
+
+    Decision at the CLOSE of the last trading day of each month, using only data up to that close:
+      - eligible = close above its 200-day average AND score > 0
+      - score: C = 6-month return (126 trading days); C+ (vol_score) = (6-month return + 12-month return) / 2
+        divided by 1-year annualised volatility of daily returns
+      - target = holdings still ranked in the top 2N, filled up to N from the top of the ranking
+      - if Nifty 50 closes below its 200-day average (market_ok False): target = cash
+    Execution at the NEXT trading day's OPEN (never at the signal day's price). A target that cannot be bought
+    (too costly for one slot, no price) is replaced by the next ranked stock within the top 2N.
+    Costs: charges=False -> flat cost_side per side (old model); charges=True -> itemised Zerodha delivery
+    charges per order (kush_calc.zerodha_charges) plus `slip` slippage per side.
+    Accounting: every holding keeps its purchase lots (FIFO). Gains are short-term if a lot was held 12 months
+    or less. tax=True: each financial year's tax (kush_calc.fy_tax, rates by sale date, losses set off and
+    carried forward) is paid from cash at the first rebalance after the year ends; at the end, tax on unpaid
+    years plus tax on open positions as if sold on the last day is deducted from the final value.
+    monthly_add: money added at each month-end (a deposit, never counted as profit); it buys new picks and
+    tops up holdings below an equal share at the next open. Nothing is sold just to rebalance weights."""
     if not data:
         return None
     dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
@@ -291,33 +298,101 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
         A[s] = {c: d[c].reindex(dates).to_numpy(dtype=float) for c in ["Open", "Close", "MOM126"]}
         A[s]["Above200"] = d["Above200"].astype(float).reindex(dates).fillna(0).to_numpy() > 0.5
         if vol_score:
-            vol = d["Close"].pct_change().rolling(252).std() * np.sqrt(252)
-            sc = (d["MOM126"] + (d["Close"] / d["Close"].shift(252) - 1)) / 2 / vol
-            A[s]["MOM126"] = sc.reindex(dates).to_numpy(dtype=float)
+            A[s]["MOM126"] = cplus_score(d).reindex(dates).to_numpy(dtype=float)
     mk = (market_ok.astype(float).reindex(dates).ffill().fillna(0).to_numpy() > 0.5) if market_ok is not None else np.ones(n, dtype=bool)
 
     cash = float(capital)
     holdings, last_close, trades, eq_vals = {}, {}, [], []
-    pending_target = None
-    pending_order = []
-    gains, paid, cf = {}, set(), [0.0, 0.0]     # gains[fy] = [short-term, long-term]
+    pending_target, pending_order = None, []
+    sales, paid, carry = {}, set(), {"st": 0.0, "lt": 0.0}      # sales[fy] = [(date, 'ST'/'LT', gain)]
     flows = [(dates[warmup], -float(capital))]
+    deposits, tax_log, selections, checks = {}, [], [], []
+    tot = {"charges": 0.0, "tax": 0.0, "bought": 0.0, "sold": 0.0}
 
-    def fy_of(d):
-        return d.year if d.month >= 4 else d.year - 1
+    def buy_cost(value, day):
+        if charges:
+            return kc.zerodha_charges("buy", value, day)["total"]
+        return value * cost_side
 
-    def tax_for(st_g, lt_g):
-        st_n, lt_n = st_g - cf[0], lt_g - cf[1]
-        cf[0] = cf[1] = 0.0
-        if st_n < 0 and lt_n > 0:
-            use = min(lt_n, -st_n)
-            lt_n -= use
-            st_n += use
-        if st_n < 0:
-            cf[0], st_n = -st_n, 0.0
-        if lt_n < 0:
-            cf[1], lt_n = -lt_n, 0.0
-        return st_n * 0.208 + max(0.0, lt_n - 125000) * 0.13
+    def sell_cost(value, day):
+        if charges:
+            return kc.zerodha_charges("sell", value, day)["total"]
+        return value * cost_side
+
+    def fill(o, side):
+        if charges:
+            return o * (1 + slip) if side == "buy" else o * (1 - slip)
+        return o
+
+    def buy(s, qty, px, day):
+        nonlocal cash
+        gross = qty * px
+        fee = buy_cost(gross, day)
+        if gross + fee > cash + 1e-6:
+            return False
+        cash -= gross + fee
+        tot["charges"] += fee
+        tot["bought"] += gross
+        lot = (day, qty, (gross + fee) / qty)
+        h = holdings.get(s)
+        if h is None:
+            holdings[s] = {"qty": qty, "lots": [lot], "entry_date": day}
+        else:
+            h["lots"].append(lot)
+            h["qty"] += qty
+        h = holdings[s]
+        h["entry"] = sum(q * c for _, q, c in h["lots"]) / h["qty"]
+        return True
+
+    def sell(s, qty, i, day, reason):
+        """Sell qty shares of s at day i's open, oldest lots first (FIFO). Returns cash raised."""
+        nonlocal cash
+        h = holdings[s]
+        o = A[s]["Open"][i]
+        px = fill(o, "sell")
+        gross = qty * px
+        fee = sell_cost(gross, day)
+        cash += gross - fee
+        tot["charges"] += fee
+        tot["sold"] += gross
+        net_px = (gross - fee) / qty
+        pnl, left, cost_out, new_lots = 0.0, qty, 0.0, []
+        for ld, q, c in h["lots"]:
+            take = min(q, left)
+            if take > 0:
+                g = take * (net_px - c)
+                pnl += g
+                cost_out += take * c
+                sales.setdefault(kc.fy_of(day), []).append((day, "LT" if (day - ld).days > 365 else "ST", g))
+                left -= take
+            if q - take > 0:
+                new_lots.append((ld, q - take, c))
+        trades.append({
+            "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(cost_out / qty, 2),
+            "Exit date": day.date(), "Exit ₹": round(net_px, 2), "Qty": qty, "Exit reason": reason,
+            "P/L (₹)": round(pnl, 2), "Return %": round((net_px / (cost_out / qty) - 1) * 100, 2),
+            "Days held": (day - h["entry_date"]).days,
+        })
+        if new_lots:
+            h["lots"], h["qty"] = new_lots, h["qty"] - qty
+            h["entry"] = sum(q * c for _, q, c in new_lots) / h["qty"]
+            h["entry_date"] = new_lots[0][0]
+        else:
+            holdings.pop(s)
+        return gross - fee
+
+    def raise_cash(need, i, day):
+        """Sell just enough shares (largest holdings first) to cover a bill such as tax."""
+        for s in sorted(holdings, key=lambda x: -holdings[x]["qty"] * np.nan_to_num(A[x]["Open"][i])):
+            if cash >= need:
+                break
+            o = A[s]["Open"][i]
+            if np.isnan(o):
+                continue
+            per = fill(o, "sell") * 0.998
+            q = min(holdings[s]["qty"], int(np.ceil((need - cash) / per)) + 1)
+            if q >= 1:
+                sell(s, q, i, day, "Sold to pay tax")
 
     def value_now(i, use_open=False):
         total = cash
@@ -328,33 +403,34 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
             total += h["qty"] * px
         return total
 
+    def pay_tax(upto_fy):
+        nonlocal cash
+        for f in sorted(k for k in sales if k < upto_fy and k not in paid):
+            t, new_carry, info = kc.fy_tax(f, sales[f], carry)
+            carry.update(new_carry)
+            cash -= t
+            tot["tax"] += t
+            paid.add(f)
+            tax_log.append({"Financial year": f"{f}-{str(f + 1)[-2:]}", "Short-term taxable ₹": round(info["st_taxable"]),
+                            "Long-term taxable ₹": round(info["lt_taxable"]), "Tax paid ₹": round(t)})
+
     for i in range(warmup, n):
         day = dates[i]
         # Execute last month-end decision at today's open
         if pending_target is not None:
             for s in list(holdings):
                 if s not in pending_target:
-                    o = A[s]["Open"][i]
-                    if np.isnan(o):
+                    if np.isnan(A[s]["Open"][i]):
+                        checks.append(f"{day:%d %b %Y}: {short_name(s)} had no price, sale delayed")
                         continue
-                    h = holdings.pop(s)
-                    exit_px = o * (1 - cost_side)
-                    cash += h["qty"] * exit_px
-                    pnl = h["qty"] * (exit_px - h["entry"])
-                    g = gains.setdefault(fy_of(day), [0.0, 0.0])
-                    g[0 if (day - h["entry_date"]).days <= 365 else 1] += pnl
-                    trades.append({
-                        "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2),
-                        "Exit date": day.date(), "Exit ₹": round(exit_px, 2), "Qty": h["qty"],
-                        "Exit reason": "Monthly rebalance" if mk[i - 1] else "Market filter (cash)",
-                        "P/L (₹)": round(pnl, 2), "Return %": round((exit_px / h["entry"] - 1) * 100, 2),
-                        "Days held": (day - h["entry_date"]).days,
-                    })
+                    sell(s, holdings[s]["qty"], i, day, "Monthly rebalance" if mk[i - 1] else "Market filter (cash)")
             if tax:
-                for f in sorted(k for k in gains if k < fy_of(day) and k not in paid):
-                    cash -= tax_for(*gains[f])
-                    paid.add(f)
+                due = sum(kc.fy_tax(f, sales[f], carry)[0] for f in sorted(k for k in sales if k < kc.fy_of(day) and k not in paid))
+                if due > cash:
+                    raise_cash(due, i, day)
+                pay_tax(kc.fy_of(day))
             slot_value = value_now(i, use_open=True) / top_n
+            pad = 1.0015 if charges else 1.0 + cost_side
             # the picks first; if one is too costly for a slot, the next ranked stock (top 2N) takes its place
             for s in list(pending_target) + [x for x in pending_order if x not in pending_target]:
                 if len(holdings) >= top_n:
@@ -364,26 +440,23 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                 o = A[s]["Open"][i]
                 if np.isnan(o):
                     continue
-                entry_px = o * (1 + cost_side)
-                qty = int(min(slot_value, cash) // entry_px)
-                if qty < 1:
-                    continue
-                cash -= qty * entry_px
-                holdings[s] = {"qty": qty, "entry": entry_px, "entry_date": day}
+                px = fill(o, "buy")
+                qty = int(min(slot_value, cash) // (px * pad))
+                if qty >= 1:
+                    buy(s, qty, px, day)
             if monthly_add:
                 for s in pending_target:
                     h = holdings.get(s)
                     o = A[s]["Open"][i]
                     if h is None or np.isnan(o):
                         continue
-                    px = o * (1 + cost_side)
-                    extra = int(min(slot_value - h["qty"] * o, cash) // px)
+                    px = fill(o, "buy")
+                    extra = int(min(slot_value - h["qty"] * o, cash) // (px * pad))
                     if extra >= 1:
-                        cash -= extra * px
-                        h["entry"] = (h["entry"] * h["qty"] + px * extra) / (h["qty"] + extra)
-                        h["qty"] += extra
-            pending_target = None
-            pending_order = []      # used only for this rebalance; never carried into a later one
+                        buy(s, extra, px, day)
+            if cash < -1.0:
+                checks.append(f"{day:%d %b %Y}: cash went negative (₹{cash:,.0f}) - accounting error")
+            pending_target, pending_order = None, []   # a rebalance's list is never carried into a later one
 
         for s in holdings:
             c = A[s]["Close"][i]
@@ -391,19 +464,20 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                 last_close[s] = c
         eq_vals.append(value_now(i))
 
-        # Month-end decision
+        # Month-end decision (uses only data up to today's close)
         is_month_end = (i == n - 1) or (dates[i + 1].month != day.month)
         if is_month_end and i < n - 1:
             if monthly_add:
                 cash += monthly_add
                 eq_vals[-1] += monthly_add
                 flows.append((day, -float(monthly_add)))
+                deposits[day] = float(monthly_add)
             if not mk[i]:
-                pending_target = set()
-                pending_order = []  # market filter says cash: buy nothing
+                pending_target, pending_order = [], []      # market filter says cash: buy nothing
+                selections.append({"Date": day.date(), "Market filter": "Cash", "Hold": ""})
             elif every > 1 and day.month % every != 0 and holdings:
                 if monthly_add:
-                    pending_target = set(holdings)   # only top up with the new money
+                    pending_target = list(holdings)         # only top up with the new money
             else:
                 ranked = sorted(
                     [(A[s]["MOM126"][i], s) for s in A
@@ -417,46 +491,57 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
                         break
                     if s not in target:
                         target.append(s)
-                pending_target = set(target)
+                pending_target = list(target)           # ranked order, so runs are repeatable
                 pending_order = order[: 2 * top_n]
+                selections.append({"Date": day.date(), "Market filter": "OK",
+                                   "Hold": ", ".join(short_name(x) for x in target),
+                                   "Next in line": ", ".join(short_name(x) for x in order[:2 * top_n] if x not in target)})
 
+    final_tax = 0.0
     if tax and eq_vals:
-        # tax on unpaid years plus everything still held, as if sold on the last day
-        st_g = sum(g[0] for f, g in gains.items() if f not in paid)
-        lt_g = sum(g[1] for f, g in gains.items() if f not in paid)
+        # unpaid years, then this year plus open positions as if sold on the last day (after selling charges)
+        last_fy = kc.fy_of(dates[n - 1])
+        before = tot["tax"]
+        pay_tax(last_fy)
+        eq_vals[-1] -= tot["tax"] - before
+        end_sales = list(sales.get(last_fy, [])) if last_fy not in paid else []
         for s_, h in holdings.items():
-            pl = h["qty"] * (last_close.get(s_, h["entry"]) * (1 - cost_side) - h["entry"])
-            if (dates[n - 1] - h["entry_date"]).days <= 365:
-                st_g += pl
-            else:
-                lt_g += pl
-        eq_vals[-1] -= tax_for(st_g, lt_g)
+            px = last_close.get(s_, h["entry"])
+            gross = h["qty"] * px
+            net_px = (gross - sell_cost(gross, dates[n - 1])) / h["qty"]
+            for ld, q, c in h["lots"]:
+                end_sales.append((dates[n - 1], "LT" if (dates[n - 1] - ld).days > 365 else "ST", q * (net_px - c)))
+        final_tax, _, info = kc.fy_tax(last_fy, end_sales, carry)
+        tot["tax"] += final_tax
+        tax_log.append({"Financial year": f"{last_fy}-{str(last_fy + 1)[-2:]} (incl. selling everything at the end)",
+                        "Short-term taxable ₹": round(info["st_taxable"]), "Long-term taxable ₹": round(info["lt_taxable"]),
+                        "Tax paid ₹": round(final_tax)})
+        eq_vals[-1] -= final_tax
+    equity = pd.Series(eq_vals, index=dates[warmup:])
     open_pos = [{
         "Symbol": short_name(s), "Entry date": h["entry_date"].date(), "Entry ₹": round(h["entry"], 2), "Qty": h["qty"],
         "Last close ₹": round(last_close.get(s, h["entry"]), 2),
         "Open P/L (₹)": round(h["qty"] * (last_close.get(s, h["entry"]) - h["entry"]), 2),
     } for s, h in holdings.items()]
-    return {"equity": pd.Series(eq_vals, index=dates[warmup:]), "trades": pd.DataFrame(trades),
-            "open": pd.DataFrame(open_pos), "blocked_days": 0, "flows": flows}
+    # reconciliation: value = cash + holdings (minus the final tax that is only an estimate)
+    recon = cash + sum(h["qty"] * last_close.get(s, h["entry"]) for s, h in holdings.items()) - final_tax
+    if abs(recon - eq_vals[-1]) > 1.0:
+        checks.append(f"Final value does not reconcile: ledger ₹{recon:,.0f} vs reported ₹{eq_vals[-1]:,.0f}")
+    # second, independent identity: start + deposits + booked P/L + open P/L - tax = final value
+    booked = sum(t["P/L (₹)"] for t in trades)
+    open_pl = sum(h["qty"] * last_close.get(s, h["entry"]) - sum(q * c for _, q, c in h["lots"]) for s, h in holdings.items())
+    ident = capital + sum(deposits.values()) + booked + open_pl - tot["tax"]
+    if abs(ident - eq_vals[-1]) > max(5.0, 1e-6 * abs(eq_vals[-1])):
+        checks.append(f"P/L does not add up: start + deposits + P/L - tax = ₹{ident:,.0f} vs value ₹{eq_vals[-1]:,.0f}")
+    return {"equity": equity, "trades": pd.DataFrame(trades), "open": pd.DataFrame(open_pos), "blocked_days": 0,
+            "flows": flows, "deposits": deposits, "tax_log": pd.DataFrame(tax_log), "selections": pd.DataFrame(selections),
+            "checks": checks, "totals": tot, "cash": cash}
 
 
 def xirr(flows):
-    """Yearly return (%) that makes all cash flows (negative = money in, positive = money out) net to zero."""
-    t0 = flows[0][0]
-    yrs = [(d - t0).days / 365.25 for d, _ in flows]
-
-    def npv(r):
-        return sum(a / (1 + r) ** y for (_, a), y in zip(flows, yrs))
-    lo, hi = -0.99, 10.0
-    if npv(lo) * npv(hi) > 0:
-        return float("nan")
-    for _ in range(200):
-        mid = (lo + hi) / 2
-        if npv(lo) * npv(mid) <= 0:
-            hi = mid
-        else:
-            lo = mid
-    return mid * 100
+    """Annual money-weighted return in % (kush_calc.xirr); NaN when it cannot be calculated."""
+    v, _ = kc.xirr(flows)
+    return float("nan") if v is None else v
 
 
 def cplus_score(d):
@@ -589,7 +674,7 @@ DEFAULTS = {
     "capital": 50000, "risk": 500, "max_pos": 3, "daily_limit": 1000,
     "top_n": 8, "use_mf": True, "monthly_add": 0, "add_from": "",
     "breakout_days": 20, "atr_mult": 2.0, "rr": 2.0, "trail_mult": 3.0,
-    "cost_pct": 0.15, "slip_pct": 0.05, "symbols_text": DEFAULT_SYMBOLS, "holidays_text": DEFAULT_HOLIDAYS, "nav": "Home",
+    "cost_pct": 0.15, "slip_pct": 0.05, "itemised": True, "symbols_text": DEFAULT_SYMBOLS, "holidays_text": DEFAULT_HOLIDAYS, "nav": "Home",
 }
 
 
@@ -697,6 +782,8 @@ atr_mult = float(st.session_state.atr_mult)
 rr = float(st.session_state.rr)
 trail_mult = float(st.session_state.trail_mult)
 cost_side = (float(st.session_state.cost_pct) + float(st.session_state.slip_pct)) / 100
+slip = float(st.session_state.slip_pct) / 100
+itemised = bool(st.session_state.get("itemised", True))
 @st.cache_data(ttl=86400, show_spinner=False)
 def fetch_index_lists():
     """Current Nifty 50 and Nifty Next 50 members from niftyindices.com (NSE's index site), checked once a day.
@@ -920,10 +1007,12 @@ def footer():
 
 def load_universe(syms, period):
     old_test = ":" in period and period < "2007-10"
-    yfs = tuple([to_yf(s) for s in syms] + ["^NSEI"] + (["^BSESN"] if old_test else []))
+    yfs = tuple([to_yf(s) for s in syms] + ["^NSEI", "NIFTYBEES.NS"] + (["^BSESN"] if old_test else []))
     raw, failed = fetch_many(yfs, period)
     nifty = raw.pop("^NSEI", None)
     sensex = raw.pop("^BSESN", None)
+    etf = raw.pop("NIFTYBEES.NS", None)
+    st.session_state["bench_etf"] = etf
     if old_test and sensex is not None:
         # Yahoo has Nifty 50 only from Sept 2007: before that, use Sensex scaled to join the Nifty line
         if nifty is None or nifty.empty:
@@ -933,7 +1022,17 @@ def load_universe(syms, period):
             if len(early):
                 k = float(nifty["Close"].iloc[0]) / float(sensex["Close"].asof(nifty.index[0]))
                 nifty = pd.concat([early * k, nifty])
+    quality = []
+    for s_, df in raw.items():
+        days = len(df)
+        span = np.busday_count(df.index[0].date(), df.index[-1].date()) if days else 0
+        quality.append({"Symbol": short_name(s_), "From": df.index[0].date() if days else None,
+                        "To": df.index[-1].date() if days else None, "Days": days,
+                        "Missing %": round(max(0.0, 1 - days / max(span * 0.96, 1)) * 100, 1)})
     raw = {s: fix_glitches(df) for s, df in raw.items()}
+    for q in quality:
+        q["Cleaned"] = "Yes" if raw.get(to_yf(q["Symbol"]), pd.DataFrame()).attrs.get("fixed") else ""
+    st.session_state["data_quality"] = quality
     fixed = [short_name(s) for s, df in raw.items() if df.attrs.get("fixed")]
     if fixed:
         st.session_state["data_fixed"] = sorted(set(st.session_state.get("data_fixed", [])) | set(fixed))
@@ -1430,16 +1529,26 @@ def show_details(result, cap, nifty):
     c3, c4 = st.columns(2)
     c3.metric("Avg win / loss", f"₹{s['avg_win']:,.0f} / ₹{abs(s['avg_loss']):,.0f}")
     c4.metric("Profit factor", f"{s['pf']:.2f}" if np.isfinite(s["pf"]) else "∞")
-    yearly = eq.groupby(eq.index.year).last()
-    prev = yearly.shift(1).fillna(cap)
-    ytab = pd.DataFrame({"Year": yearly.index.astype(str), "Strategy %": ((yearly / prev - 1) * 100).round(1).values})
-    if nifty is not None:
-        nc = nifty["Close"].reindex(eq.index).ffill().bfill()
-        ny = nc.groupby(nc.index.year).last()
-        nprev = ny.shift(1).fillna(nc.iloc[0])
-        ytab["Nifty 50 %"] = ((ny / nprev - 1) * 100).round(1).values
-    section("calendar_month", "Return by year")
+    navs = (st.session_state.get("bt") or {}).get("navs", {})
+    nav = kc.nav_series(eq, result.get("deposits"))
+    yr = kc.yearly_returns(nav)
+    ytab = pd.DataFrame({"Year": yr.index.astype(str), "Strategy %": yr.round(1).values})
+    if "Nifty 50 fund" in navs:
+        ytab["Nifty 50 fund %"] = kc.yearly_returns(navs["Nifty 50 fund"]).reindex(yr.index).round(1).values
+    section("calendar_month", "Return by year (time-weighted)")
     st.dataframe(ytab, width="stretch", hide_index=True)
+    st.caption("Each year's own return, with deposits removed, so years can be compared fairly. This is why it "
+               "differs from the overall XIRR, which depends on when your money went in. The first and last "
+               "years are part-years.")
+    if result.get("tax_log") is not None and len(result["tax_log"]):
+        with st.expander("Tax paid by financial year"):
+            st.dataframe(result["tax_log"], width="stretch", hide_index=True)
+            st.caption("Rates by sale date: short-term 10% (to Mar 2008), 15% (to 22 Jul 2024), 20% after; long-term "
+                       "exempt to Mar 2018, then 10% above ₹1 lakh, 12.5% above ₹1.25 lakh from 23 Jul 2024; cess "
+                       "3% / 4%. Surcharge and grandfathering are not modelled. Check real tax with a CA.")
+    if result.get("selections") is not None and len(result["selections"]):
+        with st.expander("Stocks chosen at each rebalance"):
+            st.dataframe(result["selections"], width="stretch", hide_index=True)
     if s["n"]:
         section("logout", "Exit reasons")
         st.dataframe(trades["Exit reason"].value_counts().rename_axis("Reason").reset_index(name="Trades"),
@@ -1455,6 +1564,146 @@ def show_details(result, cap, nifty):
         st.dataframe(result["open"], width="stretch", hide_index=True)
     if result["blocked_days"]:
         st.caption(f"Daily loss limit was hit on {result['blocked_days']} day(s).")
+
+
+def benchmark_series(nifty, index):
+    """Nifty 50 index fund to compare with: the NIFTYBEES ETF (prices adjusted for dividends, fund costs
+    included) where Yahoo has it; before that the Nifty 50 price index plus an estimated 1.3% a year dividends."""
+    etf = st.session_state.get("bench_etf")
+    nc = nifty["Close"].reindex(index).ffill().bfill() if nifty is not None else None
+    if nc is None:
+        return None, ""
+    est = nc * (1.013 ** (np.arange(len(nc)) / 252.0))
+    if etf is not None and len(etf) > 250:
+        ec = etf["Close"].reindex(index).ffill()
+        first = ec.first_valid_index()
+        if first is not None and first <= index[-1]:
+            k = float(ec[first]) / float(est[first])
+            series = pd.concat([est[index < first] * k, ec[index >= first]])
+            label = "NIFTYBEES ETF (with dividends)" if first <= index[0] + pd.Timedelta(days=10) else \
+                f"NIFTYBEES ETF from {first:%b %Y}; before that Nifty 50 + est. 1.3%/yr dividends"
+            return series, label
+    return est, "Nifty 50 + estimated 1.3%/yr dividends (ETF data not available)"
+
+
+def bench_with_money(series, add, cap, with_tax):
+    """Same money into the benchmark: start + monthly deposits at month-end closes; tax only when sold
+    at the end (each purchase is a lot, short- or long-term by its own date). Returns value series and flows."""
+    idx = series.index
+    ends = [d for k, d in enumerate(idx[:-1]) if idx[k + 1].month != d.month] if add else []
+    units = pd.Series(0.0, index=idx)
+    units.iloc[0] = cap / series.iloc[0]
+    lots = [(idx[0], cap / series.iloc[0], series.iloc[0])]
+    for d in ends:
+        u = add / series[d]
+        units[d] += u
+        lots.append((d, u, series[d]))
+    val = units.cumsum() * series
+    flows = [(idx[0], -float(cap))] + [(d, -float(add)) for d in ends]
+    if with_tax:
+        last = idx[-1]
+        sales = [(last, "LT" if (last - d).days > 365 else "ST", u * (series.iloc[-1] - p)) for d, u, p in lots]
+        val.iloc[-1] -= kc.fy_tax(kc.fy_of(last), sales)[0]
+    return val, flows + [(idx[-1], float(val.iloc[-1]))], {d: float(add) for d in ends}
+
+
+def perf_row(name, eq, trades, flows, deposits, cap, add, totals=None):
+    """All return and risk numbers for one strategy, from its value series and dated cash flows."""
+    nav = kc.nav_series(eq, deposits)
+    dd, pk, low, rec = kc.max_drawdown(nav.iloc[:-1] if len(nav) > 2 else nav)
+    rs = kc.risk_stats(nav)
+    yrs = (eq.index[-1] - eq.index[0]).days / 365.25
+    fl = list(flows or [(eq.index[0], -float(cap))])
+    if fl[-1][1] < 0:
+        fl.append((eq.index[-1], float(eq.iloc[-1])))
+    xv, xerr = kc.xirr(fl)
+    yearly = xv if add else kc.cagr(cap, float(eq.iloc[-1]), yrs)
+    invested = cap + sum((deposits or {}).values())
+    row = {"Strategy": name, "Yearly %": None if yearly is None else round(yearly, 1),
+           "Worst fall %": round(dd, 1), "Ending ₹": round(float(eq.iloc[-1])), "Trades": len(trades)}
+    held = trades["Days held"].mean() if len(trades) else None
+    avg_val = float(eq.mean())
+    extra = {"Strategy": name, "Money put in ₹": round(invested), "Ending ₹": round(float(eq.iloc[-1])),
+             "XIRR %": None, "Time-weighted % a year": None if rs["twr"] is None else round(rs["twr"], 1),
+             "Volatility %": None if rs["vol"] is None else round(rs["vol"], 1),
+             "Sharpe": None if rs["sharpe"] is None else round(rs["sharpe"], 2),
+             "Sortino": None if rs["sortino"] is None else round(rs["sortino"], 2),
+             "Calmar": None if rs["calmar"] is None else round(rs["calmar"], 2),
+             "Worst fall %": round(dd, 1), "Fall dates": f"{pk:%d %b %Y} → {low:%d %b %Y}",
+             "Recovered": f"{rec:%d %b %Y}" if rec is not None else "not yet",
+             "Avg days held": None if held is None else round(held),
+             "Turnover x/yr": round((totals or {}).get("sold", 0) / avg_val / yrs, 2) if totals and yrs > 0 and avg_val > 0 else None,
+             "Charges ₹": round((totals or {}).get("charges", 0)), "Tax ₹": round((totals or {}).get("tax", 0))}
+    extra["XIRR %"] = round(xv, 1) if xv is not None else f"n/a ({xerr})"
+    if yearly is None:
+        row["Yearly %"] = None
+    return row, extra, nav
+
+
+WINDOWS = [("2000–2005", "2000-01-01", "2004-12-31"), ("2005–2010", "2005-01-01", "2009-12-31"),
+           ("2010–2015", "2010-01-01", "2014-12-31"), ("2015–2020", "2015-01-01", "2019-12-31"),
+           ("2020–2023", "2020-01-01", "2022-12-31"), ("2023–now", "2023-01-01", "2030-12-31"),
+           ("2008 crash (Jan 08–Mar 09)", "2008-01-01", "2009-03-31"), ("Covid (Jan–Dec 2020)", "2020-01-01", "2020-12-31"),
+           ("2022 fall (Jan–Jun 2022)", "2022-01-01", "2022-06-30")]
+
+
+def robustness_section(bt, valid, cap):
+    """Sub-period returns and sensitivity checks for C+. Settings are never tuned on these results."""
+    navs = bt.get("navs", {})
+    cp = navs.get(SHORT.get(TEST_CP, TEST_CP))
+    if cp is None:
+        return
+    section("science", "Robustness of C+")
+    rows = []
+    for lab, a, b in WINDOWS:
+        r1 = kc.period_return(cp, a, b)
+        if r1 is None or (pd.Timestamp(b) < cp.index[0]) or (pd.Timestamp(a) > cp.index[-1]):
+            continue
+        covered = pd.Timestamp(a) >= cp.index[0] - pd.Timedelta(days=10) and pd.Timestamp(b) <= cp.index[-1] + pd.Timedelta(days=10)
+        r2 = kc.period_return(navs["Nifty 50 fund"], a, b) if "Nifty 50 fund" in navs else None
+        rows.append({"Period": lab + ("" if covered else " (part)"), "C+ % a year": round(r1, 1),
+                     "Nifty 50 fund % a year": None if r2 is None else round(r2, 1)})
+    if rows:
+        st.caption("Time-weighted return in each period of this test (crash windows are not annualised meaningfully "
+                   "when shorter than a year; compare the two columns).")
+        st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
+    st.caption("Sensitivity: does C+ still work if costs are higher or the settings are a little different? "
+               "A strong strategy should not depend on one lucky setting. Results are for checking only; "
+               "the app's settings are not changed by them.")
+    if st.button("Run sensitivity checks (1–3 minutes)", width="stretch", icon=":material/tune:"):
+        with st.spinner("Re-running C+ with different costs and settings..."):
+            data100, nifty, _, _ = load_universe(live_syms, bt["period"])
+            w = start_index(data100, bt["start"])
+            base_mk = market_filter(nifty) if (nifty is not None and use_mf) else None
+            add, tx = bt.get("add", 0), bt.get("tax")
+            out = []
+
+            def one(label, **kw):
+                args = dict(top_n=top_n, slip=slip, market_ok=base_mk)
+                args.update(kw)
+                r = run_momentum(data100, args["market_ok"], cap, args["top_n"], cost_side, warmup=w, vol_score=True,
+                                 tax=tx, monthly_add=add, charges=itemised, slip=args["slip"])
+                if r is None:
+                    return
+                row, extra, _ = perf_row(label, r["equity"], r["trades"], r.get("flows"), r.get("deposits"), cap, add,
+                                         r.get("totals"))
+                out.append({"Test": label, "Yearly %": row["Yearly %"], "Worst fall %": row["Worst fall %"],
+                            "Trades": row["Trades"], "Charges ₹": extra["Charges ₹"]})
+            one(f"Baseline ({top_n} stocks, 200-day filter, {slip * 100:.2f}% slippage)")
+            for extra_slip in (0.0025, 0.0045):
+                one(f"Slippage {extra_slip * 100:.2f}% per side", slip=extra_slip)
+            for k in (5, 10, 12):
+                if k != top_n:
+                    one(f"{k} stocks", top_n=k)
+            if nifty is not None:
+                for days in (100, 150):
+                    one(f"{days}-day market filter", market_ok=market_filter(nifty, days))
+                one("No market filter", market_ok=None)
+        bt["sens"] = pd.DataFrame(out)
+    if bt.get("sens") is not None:
+        st.dataframe(bt["sens"], width="stretch", hide_index=True)
+        st.caption("If small changes swing the result a lot, trust the strategy less. Higher slippage shows what "
+                   "happens when orders fill at worse prices, e.g. in a volatile market.")
 
 
 def start_index(data, start):
@@ -1515,13 +1764,15 @@ def page_backtest():
                                         exit_mode="trail", trail_mult=trail_mult, warmup=w),
             }
             results[STRATS[2]] = run_momentum(data, mk, capital, 5, cost_side, warmup=w, tax=with_tax,
-                                              monthly_add=monthly_add)
+                                              monthly_add=monthly_add, charges=itemised, slip=slip)
             data100, _, _, failed100 = load_universe(live_syms, period)
             results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, warmup=start_index(data100, start),
-                                            vol_score=True, tax=with_tax, monthly_add=monthly_add)
+                                            vol_score=True, tax=with_tax, monthly_add=monthly_add,
+                                            charges=itemised, slip=slip)
             failed = sorted(set(failed) | set(failed100))
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital,
-                               "add": monthly_add, "tax": with_tax, "period_label": period_label, "xlsx": None}
+                               "add": monthly_add, "tax": with_tax, "period_label": period_label, "xlsx": None,
+                               "period": period, "start": start}
     bt = st.session_state.get("bt")
     if not (bt and "results" in bt):
         return
@@ -1531,39 +1782,26 @@ def page_backtest():
         st.error("Not enough data to run the backtest. Try a longer period.")
         return
     first = next(iter(valid.values()))["equity"]
-    rows, chart = [], pd.DataFrame(index=first.index)
+    rows, extras, navs, chart = [], [], {}, pd.DataFrame(index=first.index)
     add = bt.get("add", 0)
     for name, r in valid.items():
-        s = summarize(r["equity"], r["trades"], cap)
-        yearly = s["cagr"]
-        if add and r.get("flows"):
-            yearly = xirr(r["flows"] + [(r["equity"].index[-1], float(r["equity"].iloc[-1]))])
-        rows.append({"Strategy": SHORT[name], "Yearly %": round(yearly, 1), "Worst fall %": round(s["max_dd"], 1),
-                     "Ending ₹": f"{s['final']:,.0f}", "Trades": s["n"]})
+        row, extra, nav = perf_row(SHORT[name], r["equity"], r["trades"], r.get("flows"), r.get("deposits"), cap, add,
+                                   r.get("totals"))
+        rows.append(row)
+        extras.append(extra)
+        navs[SHORT[name]] = nav
         chart[name] = r["equity"]
-    if nifty is not None:
-        nc = nifty["Close"].reindex(first.index).ffill().bfill()
-        b_yearly = None
-        if add:
-            # Nifty 50 index fund with the same monthly money; tax (long-term) only when sold at the end
-            ends = [d for k, d in enumerate(nc.index[:-1]) if nc.index[k + 1].month != d.month]
-            units = pd.Series(0.0, index=nc.index)
-            units.iloc[0] = cap / nc.iloc[0]
-            for d in ends:
-                units[d] += add / nc[d]
-            bench = units.cumsum() * nc
-            invested = cap + add * len(ends)
-            if bt.get("tax"):
-                bench.iloc[-1] -= max(0.0, bench.iloc[-1] - invested - 125000) * 0.13
-            b_yearly = xirr([(nc.index[0], -float(cap))] + [(d, -float(add)) for d in ends]
-                            + [(nc.index[-1], float(bench.iloc[-1]))])
-        else:
-            bench = cap * nc / nc.iloc[0]
-        bs = summarize(bench, pd.DataFrame(), cap)
-        rows.append({"Strategy": "Nifty 50", "Yearly %": round(b_yearly if add else bs["cagr"], 1),
-                     "Worst fall %": round(bs["max_dd"], 1), "Ending ₹": f"{bs['final']:,.0f}", "Trades": 0})
-        chart["Nifty 50 buy & hold"] = bench
-    comp = pd.DataFrame(rows).sort_values("Yearly %", ascending=False).reset_index(drop=True)
+    bench, blabel = benchmark_series(nifty, first.index)
+    if bench is not None:
+        bval, bflows, bdep = bench_with_money(bench, add, cap, bt.get("tax"))
+        row, extra, nav = perf_row("Nifty 50 fund", bval, pd.DataFrame(), bflows, bdep, cap, add)
+        rows.append(row)
+        extras.append(extra)
+        navs["Nifty 50 fund"] = nav
+        chart["Nifty 50 buy & hold"] = bval
+    bt["extras"], bt["navs"], bt["blabel"] = extras, navs, blabel
+    comp = pd.DataFrame(rows).sort_values("Yearly %", ascending=False, na_position="last").reset_index(drop=True)
+    comp["Ending ₹"] = comp["Ending ₹"].map(lambda v: f"{v:,.0f}")
     best = comp.iloc[0]
 
     section("emoji_events", "Result")
@@ -1578,19 +1816,39 @@ def page_backtest():
                    f"{money(cap + add * months)}. 'Yearly %' here is XIRR (the real yearly return on all that money). "
                    "Nifty 50 row = index fund with the same monthly money (tax only at the end). "
                    "Worst fall is softened a little by the new money coming in.")
+    status("info", "warning", "<b>Unverified, likely too high:</b> the test uses today's Nifty 50 / Nifty 100 lists for past years "
+           "(survivorship bias). Companies that later dropped out are missing, which research puts at roughly 2–5% a year "
+           "of extra return. Point-in-time index lists are not available free, so these results are not validated.")
     st.dataframe(comp, width="stretch", hide_index=True)
+    st.caption(f"Nifty 50 fund = {blabel}, same money and dates, tax only when sold at the end. "
+               + ("Yearly % = XIRR on all money put in. " if add else "Yearly % = CAGR. ")
+               + "Worst fall uses time-weighted values, so new money cannot hide a fall.")
+    with st.expander("Risk and return details (all strategies)"):
+        ex = pd.DataFrame(extras).set_index("Strategy").T
+        st.dataframe(ex.astype(str), width="stretch")
+        st.caption("Time-weighted % = return of the strategy itself, ignoring when money was added. XIRR = your own "
+                   "yearly return on the dated deposits. Sharpe and Sortino use a 6.5% risk-free rate. "
+                   "Turnover = shares sold per year ÷ average portfolio value.")
+    chk = [c for r in valid.values() for c in r.get("checks", [])]
+    if chk:
+        status("bad", "error", "Accounting checks found problems: " + "; ".join(chk[:5]))
     st.line_chart(chart, height=320, color=[LINE_COLORS.get(c, "#64748B") for c in chart.columns])
 
     if bt.get("xlsx") is None:
         info = {"Data period": bt.get("period_label", ""),
                 "Test period": f"{first.index[0]:%d %b %Y} to {first.index[-1]:%d %b %Y}",
                 "Starting money (Rs)": cap, "Added every month (Rs)": add,
-                "After tax": "Yes (short-term 20.8%, long-term 13% above Rs 1.25 lakh/yr)" if bt.get("tax") else "No",
-                "C+ stocks held": top_n, "Market filter": "On" if use_mf else "Off",
-                "Trading cost + slippage per side (%)": round(cost_side * 100, 3),
+                "After tax": "Yes - Indian capital-gains rules by sale date, losses set off" if bt.get("tax") else "No",
+                "C+ stocks held": top_n, "Market filter": "On (Nifty 50 above 200-day average)" if use_mf else "Off",
+                "Costs (C / C+)": (f"Itemised Zerodha charges + {slip * 100:.2f}% slippage per side" if itemised
+                                   else f"Flat {cost_side * 100:.2f}% per side"),
+                "Benchmark": bt.get("blabel", ""),
+                "Data source": "Yahoo Finance (free, unofficial), cleaned for spikes and unadjusted splits",
+                "Strategy / app version": f"C+ (6+12-month return / volatility), app v{APP_VERSION}",
+                "Run ID": datetime.now(IST).strftime("%Y%m%d-%H%M%S"),
                 "Yearly % means": "XIRR (money added monthly)" if add else "CAGR",
                 "Made on": datetime.now(IST).strftime("%d %b %Y, %I:%M %p"),
-                "Note": "Uses today's Nifty 50 / Nifty 100 lists for the past, so results look better than reality."}
+                "Status": "UNVERIFIED - today's Nifty 50 / Nifty 100 lists used for the past (survivorship bias)"}
         try:
             bt["xlsx"] = backtest_report(comp, chart, valid, nifty, info)
         except Exception as e:
@@ -1614,15 +1872,42 @@ def page_backtest():
         st.caption("Full result: settings, results, charts, year-by-year returns and every trade. "
                    "Excel also has daily and month-end values for your own analysis.")
 
+    robustness_section(bt, valid, cap)
+    if st.session_state.get("data_quality"):
+        with st.expander("Data quality"):
+            dq = pd.DataFrame(st.session_state["data_quality"]).sort_values("From", ascending=False)
+            st.dataframe(dq, width="stretch", hide_index=True)
+            st.caption("Source: Yahoo Finance (free, unofficial; prices adjusted for splits and dividends). "
+                       "'Cleaned' = one-day spikes, unadjusted splits or bad opens were fixed. "
+                       "Missing % compares trading days found with weekdays in the range (holidays make it ~4%).")
     pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
-    st.caption("Limitations: uses today's Nifty 50 / Nifty 100 lists for the past (makes results look better than reality), "
-               "dividend-adjusted prices, simple cost estimate, no tax, and orders assumed to fill at the open or "
-               "exactly at the stop/target. Past results do not guarantee future results.")
+    st.caption("Limitations: today's Nifty 50 / Nifty 100 lists are used for the past (survivorship bias); Yahoo prices "
+               "are adjusted for dividends and splits; orders are assumed to fill at the next open plus slippage "
+               "(no circuit limits or partial fills); A/B use a flat cost. Past results do not guarantee future results.")
     if bt["failed"]:
         st.caption("Could not load: " + ", ".join(bt["failed"]))
     if st.session_state.get("data_fixed"):
         st.caption("Bad Yahoo prices cleaned for: " + ", ".join(st.session_state["data_fixed"]))
+
+
+def nav_frame(chart):
+    """Time-weighted unit values for each column of the value chart (deposits removed)."""
+    navs = (st.session_state.get("bt") or {}).get("navs", {})
+    out = {}
+    for c in chart.columns:
+        key = "Nifty 50 fund" if c == "Nifty 50 buy & hold" else SHORT.get(c, c)
+        out[c] = navs.get(key, chart[c] / chart[c].iloc[0]).reindex(chart.index)
+    return pd.DataFrame(out)
+
+
+def extra_tables(valid):
+    bt = st.session_state.get("bt") or {}
+    ex = pd.DataFrame(bt.get("extras", []))
+    taxes = [r["tax_log"].assign(Strategy=SHORT[k]) for k, r in valid.items()
+             if r.get("tax_log") is not None and len(r["tax_log"])]
+    sel = next((r["selections"] for k, r in valid.items() if k == TEST_CP and r.get("selections") is not None), None)
+    return ex, (pd.concat(taxes, ignore_index=True) if taxes else pd.DataFrame()), sel
 
 
 def backtest_report(comp, chart, valid, nifty, info):
@@ -1632,14 +1917,10 @@ def backtest_report(comp, chart, valid, nifty, info):
     eq = chart.copy()
     eq.index = pd.to_datetime(eq.index).date
     eq.index.name = "Date"
-    dd = (chart / chart.cummax() - 1) * 100
+    navf = nav_frame(chart)
+    dd = (navf / navf.cummax() - 1) * 100
     dd.index = eq.index
-    years = {}
-    for c in chart.columns:
-        ser = chart[c].dropna()
-        ye = ser.groupby(ser.index.year).last()
-        years[c] = ((ye / ye.shift(1).fillna(ser.iloc[0]) - 1) * 100).round(2)
-    yearly = pd.DataFrame(years)
+    yearly = pd.DataFrame({c: kc.yearly_returns(navf[c].dropna()).round(2) for c in navf.columns})
     yearly.index.name = "Year"
     monthly = chart.groupby([chart.index.year, chart.index.month]).last()
     monthly.index = [f"{y}-{m:02d}" for y, m in monthly.index]
@@ -1670,6 +1951,18 @@ def backtest_report(comp, chart, valid, nifty, info):
         monthly.round(0).to_excel(xw, sheet_name="Month-end values")
         (trades if len(trades) else pd.DataFrame({"Note": ["No closed trades"]})).to_excel(xw, sheet_name="Trades", index=False)
         (opens if len(opens) else pd.DataFrame({"Note": ["Nothing open at the end"]})).to_excel(xw, sheet_name="Open at end", index=False)
+        ex, taxes, sel = extra_tables(valid)
+        if len(ex):
+            ex.set_index("Strategy").T.astype(str).to_excel(xw, sheet_name="Risk & return")
+        if len(taxes):
+            taxes.to_excel(xw, sheet_name="Tax by year", index=False)
+        if sel is not None and len(sel):
+            sel.to_excel(xw, sheet_name="C+ selections", index=False)
+        bt_ = st.session_state.get("bt") or {}
+        if bt_.get("sens") is not None:
+            bt_["sens"].to_excel(xw, sheet_name="Sensitivity", index=False)
+        if st.session_state.get("data_quality"):
+            pd.DataFrame(st.session_state["data_quality"]).to_excel(xw, sheet_name="Data quality", index=False)
         for name in ["Equity", "Drawdown %", "Month-end values", "Yearly %", "Trades", "Open at end"]:
             xw.sheets[name].set_column(0, 0, 14)
             xw.sheets[name].set_column(1, 12, 16, wb.add_format({"num_format": "#,##0"}) if name == "Equity" else None)
@@ -1743,19 +2036,15 @@ def backtest_pdf(comp, chart, valid, info):
     style_ax(ax, "Portfolio value (Rs)")
     img_eq = fig_img(fig)
 
-    dd = (chart / chart.cummax() - 1) * 100
+    navf = nav_frame(chart)
+    dd = (navf / navf.cummax() - 1) * 100
     fig, ax = plt.subplots(figsize=(9, 3.6))
     for c, col in zip(chart.columns, cols):
         ax.plot(dd.index, dd[c], color=col, lw=1.1, label=names[c])
     style_ax(ax, "Fall from the last peak (%)")
     img_dd = fig_img(fig, 72)
 
-    years = {}
-    for c in chart.columns:
-        ser = chart[c].dropna()
-        ye = ser.groupby(ser.index.year).last()
-        years[names[c]] = ((ye / ye.shift(1).fillna(ser.iloc[0]) - 1) * 100).round(1)
-    yearly = pd.DataFrame(years)
+    yearly = pd.DataFrame({names[c]: kc.yearly_returns(navf[c].dropna()).round(1) for c in navf.columns})
     fig, ax = plt.subplots(figsize=(9, 3.8))
     w = 0.8 / max(len(yearly.columns), 1)
     x = np.arange(len(yearly))
@@ -1785,7 +2074,19 @@ def backtest_pdf(comp, chart, valid, info):
 
     story = [Paragraph("Kush Algo Trader - backtest report", h1)]
     story += [table(pd.DataFrame(list(info.items()), columns=["Setting", "Value"]), 8, [62 * mm, 118 * mm]), Spacer(1, 6 * mm)]
-    story += [Paragraph("Result", h2), table(comp, 8.5), Spacer(1, 5 * mm), img_eq]
+    story += [Paragraph("Result", h2), table(comp, 8.5), Spacer(1, 2 * mm), Paragraph(
+        "UNVERIFIED: today's Nifty 50 / Nifty 100 lists are used for past years (survivorship bias, roughly 2-5% a "
+        "year too high). Yearly % = XIRR when money is added monthly, otherwise CAGR. Worst fall and year-by-year "
+        "returns are time-weighted (deposits removed).", small), Spacer(1, 3 * mm), img_eq]
+    ex, taxes, sel = extra_tables(valid)
+    if len(ex):
+        story += [PageBreak(), Paragraph("Risk and return details", h2),
+                  table(ex.set_index("Strategy").T.reset_index().rename(columns={"index": ""}).astype(str), 7)]
+    if len(taxes):
+        story += [Spacer(1, 4 * mm), Paragraph("Tax by financial year", h2), table(taxes, 7)]
+    bt_ = st.session_state.get("bt") or {}
+    if bt_.get("sens") is not None:
+        story += [Spacer(1, 4 * mm), Paragraph("Sensitivity checks (C+)", h2), table(bt_["sens"], 7.5)]
     story += [PageBreak(), img_dd, Spacer(1, 4 * mm), img_yr, PageBreak()]
     yt = yearly.reset_index().rename(columns={"index": "Year"})
     yt.columns = ["Year"] + list(yearly.columns)
@@ -1800,9 +2101,10 @@ def backtest_pdf(comp, chart, valid, info):
         od = od[["Strategy"] + [c for c in od.columns if c != "Strategy"]]
         story += [PageBreak(), Paragraph("Still open at the end", h2), table(od, 7)]
     story += [Spacer(1, 6 * mm), Paragraph(
-        "Limitations: today's Nifty 50 / Nifty 100 lists are used for the past (results look better than reality), "
-        "dividend-adjusted Yahoo prices, simple cost estimate. Past results do not guarantee future results. "
-        "Paper / research only, not investment advice.", small)]
+        "Limitations: today's Nifty 50 / Nifty 100 lists are used for the past (survivorship bias); dividend- and "
+        "split-adjusted Yahoo prices (free, unofficial); orders fill at the next open plus slippage (no circuit limits "
+        "or partial fills); tax rules by sale date without surcharge or grandfathering. Past results do not guarantee "
+        "future results. Paper / research only, not investment advice.", small)]
 
     def footer(cv, doc):
         cv.setFont("Helvetica", 7)
@@ -2362,6 +2664,11 @@ def page_settings():
     c3.number_input("Trading cost per side (%)", min_value=0.0, max_value=1.0, step=0.01, key="cost_pct",
                     help="Rough estimate for delivery trades: STT, stamp duty, exchange, GST, DP charges.")
     c4.number_input("Slippage per side (%)", min_value=0.0, max_value=1.0, step=0.01, key="slip_pct")
+    st.toggle("Itemised Zerodha charges for C / C+", key="itemised",
+              help="STT 0.1% both sides, stamp duty 0.015% on buys, NSE charges, SEBI fee, GST, and ₹15.93 DP charge "
+                   "per stock sold, worked out for each order. Slippage above is added on top. "
+                   "When off, the flat 'Trading cost per side' is used.")
+    st.caption("With itemised charges on, 'Trading cost per side' is used only for the A / B comparison strategies.")
 
     with st.expander("Breakout strategies A / B (comparison only)"):
         d1, d2 = st.columns(2)
