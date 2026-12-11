@@ -5,6 +5,10 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import json, zlib, base64, io
 import kush_calc as kc
+if not hasattr(kc, "pit_spans"):
+    # Streamlit Cloud keeps an old copy of kush_calc in memory after an update: load the new file
+    import importlib
+    kc = importlib.reload(kc)
 
 try:
     import yfinance as yf
@@ -13,7 +17,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "2.1"
+APP_VERSION = "2.1.1"
 APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
