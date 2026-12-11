@@ -13,7 +13,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1990,6 +1990,7 @@ def backtest_report(comp, chart, valid, nifty, info):
     dd = (navf / navf.cummax() - 1) * 100
     dd.index = eq.index
     yearly = pd.DataFrame({c: kc.yearly_returns(navf[c].dropna()).round(2) for c in navf.columns})
+    yearly.index = yearly.index.astype(int)
     yearly.index.name = "Year"
     monthly = chart.groupby([chart.index.year, chart.index.month]).last()
     monthly.index = [f"{y}-{m:02d}" for y, m in monthly.index]
@@ -2159,6 +2160,7 @@ def backtest_pdf(comp, chart, valid, info):
     story += [PageBreak(), img_dd, Spacer(1, 4 * mm), img_yr, PageBreak()]
     yt = yearly.reset_index().rename(columns={"index": "Year"})
     yt.columns = ["Year"] + list(yearly.columns)
+    yt["Year"] = yt["Year"].astype(int).astype(str)
     story += [Paragraph("Return by year (%)", h2), table(yt, 8)]
     for k, r in valid.items():
         tr = r.get("trades")
