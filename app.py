@@ -13,7 +13,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.1"
 APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -268,7 +268,7 @@ def run_backtest(data, market_ok, capital, risk, max_pos, daily_limit, atr_mult,
 
 
 def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_score=False, every=1, tax=False,
-                 monthly_add=0, charges=False, slip=0.0005):
+                 monthly_add=0, charges=False, slip=0.0005, spans=None, cover_from=None):
     """Monthly momentum rotation (strategies C and C+). Formulas are listed in Settings → How the strategies work.
 
     Decision at the CLOSE of the last trading day of each month, using only data up to that close:
@@ -286,7 +286,9 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
     carried forward) is paid from cash at the first rebalance after the year ends; at the end, tax on unpaid
     years plus tax on open positions as if sold on the last day is deducted from the final value.
     monthly_add: money added at each month-end (a deposit, never counted as profit); it buys new picks and
-    tops up holdings below an equal share at the next open. Nothing is sold just to rebalance weights."""
+    tops up holdings below an equal share at the next open. Nothing is sold just to rebalance weights.
+    spans (point-in-time lists, kush_calc.pit_spans): a stock can be ranked only while it was really in the
+    index on that date; a holding that left the index is sold at the next rebalance, as in real life."""
     if not data:
         return None
     dates = pd.DatetimeIndex(sorted(set().union(*[set(d.index) for d in data.values()])))
@@ -299,6 +301,7 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
         A[s]["Above200"] = d["Above200"].astype(float).reindex(dates).fillna(0).to_numpy() > 0.5
         if vol_score:
             A[s]["MOM126"] = cplus_score(d).reindex(dates).to_numpy(dtype=float)
+    M = {s: kc.member_mask(spans.get(short_name(s), []), dates, cover_from) for s in A} if spans is not None else None
     mk = (market_ok.astype(float).reindex(dates).ffill().fillna(0).to_numpy() > 0.5) if market_ok is not None else np.ones(n, dtype=bool)
 
     cash = float(capital)
@@ -481,7 +484,8 @@ def run_momentum(data, market_ok, capital, top_n, cost_side, warmup=200, vol_sco
             else:
                 ranked = sorted(
                     [(A[s]["MOM126"][i], s) for s in A
-                     if A[s]["Above200"][i] and not np.isnan(A[s]["MOM126"][i]) and A[s]["MOM126"][i] > 0],
+                     if A[s]["Above200"][i] and not np.isnan(A[s]["MOM126"][i]) and A[s]["MOM126"][i] > 0
+                     and (M is None or M[s][i])],
                     reverse=True)
                 order = [s for _, s in ranked]
                 keep = [s for s in holdings if s in order[: 2 * top_n]]
@@ -674,7 +678,7 @@ DEFAULTS = {
     "capital": 50000, "risk": 500, "max_pos": 3, "daily_limit": 1000,
     "top_n": 8, "use_mf": True, "monthly_add": 0, "add_from": "",
     "breakout_days": 20, "atr_mult": 2.0, "rr": 2.0, "trail_mult": 3.0,
-    "cost_pct": 0.15, "slip_pct": 0.05, "itemised": True, "symbols_text": DEFAULT_SYMBOLS, "holidays_text": DEFAULT_HOLIDAYS, "nav": "Home",
+    "cost_pct": 0.15, "slip_pct": 0.05, "itemised": True, "use_pit": True, "symbols_text": DEFAULT_SYMBOLS, "holidays_text": DEFAULT_HOLIDAYS, "nav": "Home",
 }
 
 
@@ -784,6 +788,7 @@ trail_mult = float(st.session_state.trail_mult)
 cost_side = (float(st.session_state.cost_pct) + float(st.session_state.slip_pct)) / 100
 slip = float(st.session_state.slip_pct) / 100
 itemised = bool(st.session_state.get("itemised", True))
+use_pit = bool(st.session_state.get("use_pit", True))
 @st.cache_data(ttl=86400, show_spinner=False)
 def fetch_index_lists():
     """Current Nifty 50 and Nifty Next 50 members from niftyindices.com (NSE's index site), checked once a day.
@@ -815,6 +820,66 @@ else:
     symbols = parse_symbols(st.session_state.symbols_text)
 next50 = index_lists["nn50"] if index_lists["ok"] else parse_symbols(NEXT50)
 live_syms = sorted(set(symbols) | set(next50))   # Nifty 100 for strategy C+
+
+# Point-in-time index lists (who was in Nifty 50 / Nifty 100 on each date), see data/pit/README.md
+PIT_FROM, PIT_ASOF = "2015-01-01", "2026-11-30"
+MOM_ETFS = ["MOM30IETF.NS", "MOMOMENTUM.NS", "MOMENTUM30.NS"]   # real Nifty200 Momentum 30 ETFs (reality check)
+
+
+@st.cache_data(show_spinner=False)
+def pit_table(name):
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "app.py"))), "data", "pit", f"{name}.csv")
+    try:
+        return pd.read_csv(path, dtype=str)
+    except Exception:
+        return None
+
+
+def pit_universe(kind, start, end):
+    """(symbols, spans) of the real index members between start and end, or None when switched off or missing.
+    kind 'n50' = Nifty 50 (strategy C), 'n100' = Nifty 100 (C+). After the table's last date, today's NSE list."""
+    if not use_pit:
+        return None
+    df = pit_table("NIFTY50" if kind == "n50" else "NIFTY100")
+    if df is None or df.empty:
+        return None
+    live = (index_lists["n50"] if kind == "n50" else index_lists["n50"] + index_lists["nn50"]) if index_lists["ok"] else None
+    spans = kc.pit_spans(df, live, PIT_ASOF)
+    return kc.pit_symbols(spans, start, end, PIT_FROM), spans
+
+
+def pit_coverage(spans, data, index, cover_from=PIT_FROM):
+    """At each month-end of the test: how many real index members had Yahoo prices. Returns
+    (average % covered, sorted list of members never found)."""
+    ends = [d for k, d in enumerate(index[:-1]) if index[k + 1].month != d.month] or [index[-1]]
+    ends = pd.DatetimeIndex(ends)
+    have, total, missing = 0, 0, set()
+    for sym, sp in spans.items():
+        m = kc.member_mask(sp, ends, cover_from)
+        if not m.any():
+            continue
+        df = data.get(to_yf(sym))
+        for d in ends[m]:
+            total += 1
+            ok = df is not None and len(df) and df.index[0] <= d and not np.isnan(df["Close"].asof(d))
+            have += bool(ok)
+            if not ok and (df is None or not len(df)):
+                missing.add(sym)
+    return (round(100.0 * have / total, 1) if total else None), sorted(missing)
+
+
+def data_status(bt):
+    """One line on how trustworthy the stock lists of this backtest are."""
+    pit = bt.get("pit")
+    if not pit:
+        return "UNVERIFIED - today's Nifty 50 / Nifty 100 lists used for the past (survivorship bias)"
+    cov = f"{pit['coverage']}%" if pit.get("coverage") is not None else "n/a"
+    if pd.Timestamp(bt["start"]) >= pd.Timestamp(PIT_FROM):
+        return (f"POINT-IN-TIME - real Nifty 50 / Nifty 100 members on each date (NSE changes since 2015); "
+                f"price data found for {cov} of members")
+    return (f"PARTLY VERIFIED - real members from Jan 2015; before that the Jan 2015 list is used (survivorship "
+            f"bias remains before 2015); price data found for {cov} of members")
 today = datetime.now(IST).date()
 
 if "paper" not in st.session_state:
@@ -1007,8 +1072,13 @@ def footer():
 
 def load_universe(syms, period):
     old_test = ":" in period and period < "2007-10"
-    yfs = tuple([to_yf(s) for s in syms] + ["^NSEI", "NIFTYBEES.NS"] + (["^BSESN"] if old_test else []))
+    yfs = tuple([to_yf(s) for s in syms] + ["^NSEI", "NIFTYBEES.NS"] + MOM_ETFS + (["^BSESN"] if old_test else []))
     raw, failed = fetch_many(yfs, period)
+    failed = [f for f in failed if f not in MOM_ETFS and f != "NIFTYBEES.NS"]
+    moms = [(k, raw.pop(k)) for k in MOM_ETFS if k in raw]
+    moms = [(k, fix_glitches(v)) for k, v in moms if v is not None and len(v) > 250]
+    # the momentum ETF with the longest history: a real fund to compare the backtest with
+    st.session_state["mom_etf"] = min(moms, key=lambda kv: kv[1].index[0]) if moms else None
     nifty = raw.pop("^NSEI", None)
     sensex = raw.pop("^BSESN", None)
     etf = raw.pop("NIFTYBEES.NS", None)
@@ -1648,6 +1718,24 @@ WINDOWS = [("2000–2005", "2000-01-01", "2004-12-31"), ("2005–2010", "2005-01
            ("2022 fall (Jan–Jun 2022)", "2022-01-01", "2022-06-30")]
 
 
+def reality_check(bt):
+    """C+ backtest next to a REAL fund that follows NSE's Nifty200 Momentum 30 index (a similar momentum
+    formula), over the years both exist. The fund's price is real money, with no survivorship bias."""
+    mom, navs = bt.get("mom"), bt.get("navs", {})
+    cp = navs.get(SHORT.get(TEST_CP, TEST_CP))
+    if not mom or cp is None:
+        return None
+    name, df = mom
+    a, b = max(df.index[0], cp.index[0]), min(df.index[-1], cp.index[-1])
+    if (b - a).days < 365:
+        return None
+    nb = navs.get("Nifty 50 fund")
+    r = {"From": a.date(), "To": b.date(), "C+ backtest % a year": kc.period_return(cp, a, b),
+         f"{short_name(name)} (real Momentum 30 fund) % a year": kc.period_return(df["Close"], a, b),
+         "Nifty 50 fund % a year": kc.period_return(nb, a, b) if nb is not None else None}
+    return pd.DataFrame([{k: (round(v, 1) if isinstance(v, float) else v) for k, v in r.items()}])
+
+
 def robustness_section(bt, valid, cap):
     """Sub-period returns and sensitivity checks for C+. Settings are never tuned on these results."""
     navs = bt.get("navs", {})
@@ -1669,12 +1757,21 @@ def robustness_section(bt, valid, cap):
                    "when shorter than a year; compare the two columns).")
         st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     bt["periods"] = pd.DataFrame(rows)
+    if bt.get("reality") is not None:
+        section("fact_check", "Reality check: a real momentum fund")
+        st.dataframe(bt["reality"], width="stretch", hide_index=True)
+        st.caption("This fund follows NSE's Nifty200 Momentum 30 index, which uses a formula like C+ (6- and 12-month "
+                   "return ÷ volatility, 30 stocks, no market filter). Its price is real money: no survivorship bias, "
+                   "fees included, before your tax. "
+                   + ("C+ here is after tax, so it is a little handicapped. " if bt.get("tax") else "")
+                   + "If C+ is far above the real fund, part of that gap is probably not real.")
     st.caption("Sensitivity: does C+ still work if costs are higher or the settings are a little different? "
                "A strong strategy should not depend on one lucky setting. Results are for checking only; "
                "the app's settings are not changed by them.")
     if st.button("Run sensitivity checks (1–3 minutes)", width="stretch", icon=":material/tune:"):
         with st.spinner("Re-running C+ with different costs and settings..."):
-            data100, nifty, _, _ = load_universe(live_syms, bt["period"])
+            pit = bt.get("pit")
+            data100, nifty, _, _ = load_universe(pit["syms"] if pit else live_syms, bt["period"])
             w = start_index(data100, bt["start"])
             base_mk = market_filter(nifty) if (nifty is not None and use_mf) else None
             add, tx = bt.get("add", 0), bt.get("tax")
@@ -1684,7 +1781,8 @@ def robustness_section(bt, valid, cap):
                 args = dict(top_n=top_n, slip=slip, market_ok=base_mk)
                 args.update(kw)
                 r = run_momentum(data100, args["market_ok"], cap, args["top_n"], cost_side, warmup=w, vol_score=True,
-                                 tax=tx, monthly_add=add, charges=itemised, slip=args["slip"])
+                                 tax=tx, monthly_add=add, charges=itemised, slip=args["slip"],
+                                 spans=pit["spans"] if pit else None, cover_from=PIT_FROM)
                 if r is None:
                     return
                 row, extra, _ = perf_row(label, r["equity"], r["trades"], r.get("flows"), r.get("deposits"), cap, add,
@@ -1732,7 +1830,7 @@ def robustness_files(bt):
     info = pd.DataFrame([("Data period", bt.get("period_label", "")), ("Starting money (Rs)", bt.get("capital")),
                          ("Added every month (Rs)", bt.get("add", 0)), ("After tax", "Yes" if bt.get("tax") else "No"),
                          ("App version", APP_VERSION), ("Made on", datetime.now(IST).strftime("%d %b %Y, %I:%M %p")),
-                         ("Status", "UNVERIFIED - today's index lists used for the past")], columns=["Setting", "Value"])
+                         ("Status", data_status(bt))], columns=["Setting", "Value"])
     sens = bt.get("sens", pd.DataFrame())
     per = bt.get("periods", pd.DataFrame())
     xb = io.BytesIO()
@@ -1741,6 +1839,8 @@ def robustness_files(bt):
         sens.to_excel(xw, sheet_name="Sensitivity", index=False)
         if len(per):
             per.to_excel(xw, sheet_name="Periods", index=False)
+        if bt.get("reality") is not None:
+            bt["reality"].to_excel(xw, sheet_name="Reality check", index=False)
         for ws in xw.sheets.values():
             ws.set_column(0, 0, 48)
             ws.set_column(1, 6, 16)
@@ -1766,9 +1866,14 @@ def robustness_files(bt):
     if len(per):
         story += [Spacer(1, 6 * mm), Paragraph("Return in each period (time-weighted, % a year)", ss["Heading2"]),
                   table(per)]
+    if bt.get("reality") is not None:
+        story += [Spacer(1, 6 * mm), Paragraph("Reality check: real Nifty200 Momentum 30 fund", ss["Heading2"]),
+                  table(bt["reality"])]
     story += [Spacer(1, 6 * mm), Paragraph(
         "If small changes swing the result a lot, trust the strategy less. Settings are not tuned on these results. "
-        "Results use today's index lists for the past (survivorship bias) and are not validated.", ss["BodyText"])]
+        + ("Index lists are real (point-in-time) from Jan 2015; earlier years use the Jan 2015 list."
+           if bt.get("pit") else "Results use today's index lists for the past (survivorship bias) and are not validated."),
+        ss["BodyText"])]
     pb = io.BytesIO()
     SimpleDocTemplate(pb, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm, topMargin=14 * mm,
                       bottomMargin=14 * mm, title="Kush Algo Trader - robustness").build(story)
@@ -1823,25 +1928,35 @@ def page_backtest():
     st.caption(note)
     if st.button("Run all backtests", type="primary", width="stretch", icon=":material/play_arrow:"):
         st.session_state["data_fixed"] = []
-        with st.spinner("Downloading data and simulating... this can take 1–2 minutes"):
-            data, nifty, mk, failed = load_universe(symbols, period)
+        with st.spinner("Downloading data and simulating... this can take 1–3 minutes"):
+            u50, u100 = pit_universe("n50", start, end), pit_universe("n100", start, end)
+            data, nifty, mk, failed = load_universe(u50[0] if u50 else symbols, period)
             w = start_index(data, start)
+            # A / B have no index-membership rule: they stay on today's Nifty 50 list (comparison only)
+            data_ab = {k: v for k, v in data.items() if short_name(k) in set(symbols)} if u50 else data
             results = {} if monthly_add else {
-                STRATS[0]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
-                                        exit_mode="target", warmup=w),
-                STRATS[1]: run_backtest(data, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
-                                        exit_mode="trail", trail_mult=trail_mult, warmup=w),
+                STRATS[0]: run_backtest(data_ab, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
+                                        exit_mode="target", warmup=start_index(data_ab, start)),
+                STRATS[1]: run_backtest(data_ab, mk, capital, risk, max_pos, daily_limit, atr_mult, rr, cost_side,
+                                        exit_mode="trail", trail_mult=trail_mult, warmup=start_index(data_ab, start)),
             }
             results[STRATS[2]] = run_momentum(data, mk, capital, 5, cost_side, warmup=w, tax=with_tax,
-                                              monthly_add=monthly_add, charges=itemised, slip=slip)
-            data100, _, _, failed100 = load_universe(live_syms, period)
-            results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, warmup=start_index(data100, start),
+                                              monthly_add=monthly_add, charges=itemised, slip=slip,
+                                              spans=u50[1] if u50 else None, cover_from=PIT_FROM)
+            data100, _, _, failed100 = load_universe(u100[0] if u100 else live_syms, period)
+            w100 = start_index(data100, start)
+            results[TEST_CP] = run_momentum(data100, mk, capital, top_n, cost_side, warmup=w100,
                                             vol_score=True, tax=with_tax, monthly_add=monthly_add,
-                                            charges=itemised, slip=slip)
+                                            charges=itemised, slip=slip,
+                                            spans=u100[1] if u100 else None, cover_from=PIT_FROM)
             failed = sorted(set(failed) | set(failed100))
+            pit = None
+            if u100 and results[TEST_CP] is not None:
+                cov, miss = pit_coverage(u100[1], data100, results[TEST_CP]["equity"].index)
+                pit = {"coverage": cov, "missing": miss, "syms": u100[0], "spans": u100[1]}
         st.session_state.bt = {"results": results, "nifty": nifty, "failed": failed, "capital": capital,
                                "add": monthly_add, "tax": with_tax, "period_label": period_label, "xlsx": None,
-                               "period": period, "start": start}
+                               "period": period, "start": start, "pit": pit, "mom": st.session_state.get("mom_etf")}
     bt = st.session_state.get("bt")
     if not (bt and "results" in bt):
         return
@@ -1869,6 +1984,7 @@ def page_backtest():
         navs["Nifty 50 fund"] = nav
         chart["Nifty 50 buy & hold"] = bval
     bt["extras"], bt["navs"], bt["blabel"] = extras, navs, blabel
+    bt["reality"] = reality_check(bt)
     comp = pd.DataFrame(rows).sort_values("Yearly %", ascending=False, na_position="last").reset_index(drop=True)
     comp["Ending ₹"] = comp["Ending ₹"].map(lambda v: f"{v:,.0f}")
     best = comp.iloc[0]
@@ -1885,9 +2001,22 @@ def page_backtest():
                    f"{money(cap + add * months)}. 'Yearly %' here is XIRR (the real yearly return on all that money). "
                    "Nifty 50 row = index fund with the same monthly money (tax only at the end). "
                    "Worst fall is softened a little by the new money coming in.")
-    status("info", "warning", "<b>Unverified, likely too high:</b> the test uses today's Nifty 50 / Nifty 100 lists for past years "
-           "(survivorship bias). Companies that later dropped out are missing, which research puts at roughly 2–5% a year "
-           "of extra return. Point-in-time index lists are not available free, so these results are not validated.")
+    pit = bt.get("pit")
+    if not pit:
+        status("info", "warning", "<b>Unverified, likely too high:</b> the test uses today's Nifty 50 / Nifty 100 lists for "
+               "past years (survivorship bias). Companies that later dropped out are missing, which research puts at "
+               "roughly 2–5% a year of extra return. Turn on 'Real index lists' in Settings.")
+    elif pd.Timestamp(bt["start"]) >= pd.Timestamp(PIT_FROM):
+        status("good", "verified", f"<b>Real index lists:</b> each month C and C+ choose only from the stocks that were "
+               f"really in Nifty 50 / Nifty 100 on that date, including companies that later dropped out. "
+               f"Price data found for {pit['coverage']}% of members.")
+    else:
+        status("info", "warning", f"<b>Partly verified:</b> real Nifty 50 / Nifty 100 members from Jan 2015. Before 2015 "
+               f"the Jan 2015 list is used, so results before 2015 are still somewhat too high (survivorship bias). "
+               f"Price data found for {pit['coverage']}% of members.")
+    if pit and pit.get("missing"):
+        st.caption("Members with no price data on Yahoo (merged or delisted, so they could not be picked): "
+                   + ", ".join(pit["missing"]))
     st.dataframe(comp, width="stretch", hide_index=True)
     st.caption(f"Nifty 50 fund = {blabel}, same money and dates, tax only when sold at the end. "
                + ("Yearly % = XIRR on all money put in. " if add else "Yearly % = CAGR. ")
@@ -1917,7 +2046,10 @@ def page_backtest():
                 "Run ID": datetime.now(IST).strftime("%Y%m%d-%H%M%S"),
                 "Yearly % means": "XIRR (money added monthly)" if add else "CAGR",
                 "Made on": datetime.now(IST).strftime("%d %b %Y, %I:%M %p"),
-                "Status": "UNVERIFIED - today's Nifty 50 / Nifty 100 lists used for the past (survivorship bias)"}
+                "Index lists": ("Point-in-time: real Nifty 50 / Nifty 100 members on each date from Jan 2015 "
+                                "(marketcalls/india-index-pit-universe, from NSE press releases); before that the Jan 2015 list"
+                                if pit else "Today's lists for all years"),
+                "Status": data_status(bt)}
         try:
             bt["xlsx"] = backtest_report(comp, chart, valid, nifty, info)
         except Exception as e:
@@ -1951,7 +2083,9 @@ def page_backtest():
                        "Missing % compares trading days found with weekdays in the range (holidays make it ~4%).")
     pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
-    st.caption("Limitations: today's Nifty 50 / Nifty 100 lists are used for the past (survivorship bias); Yahoo prices "
+    st.caption("Limitations: " + ("index lists are real only from Jan 2015, and merged / delisted companies missing on "
+               "Yahoo cannot be picked; " if bt.get("pit") else "today's Nifty 50 / Nifty 100 lists are used for the past "
+               "(survivorship bias); ") + "Yahoo prices "
                "are adjusted for dividends and splits; orders are assumed to fill at the next open plus slippage "
                "(no circuit limits or partial fills); A/B use a flat cost. Past results do not guarantee future results.")
     if bt["failed"]:
@@ -2031,6 +2165,11 @@ def backtest_report(comp, chart, valid, nifty, info):
         bt_ = st.session_state.get("bt") or {}
         if bt_.get("sens") is not None:
             bt_["sens"].to_excel(xw, sheet_name="Sensitivity", index=False)
+        if bt_.get("reality") is not None:
+            bt_["reality"].to_excel(xw, sheet_name="Reality check", index=False)
+        if (bt_.get("pit") or {}).get("missing"):
+            pd.DataFrame({"Member with no Yahoo prices": bt_["pit"]["missing"]}).to_excel(
+                xw, sheet_name="Missing members", index=False)
         if st.session_state.get("data_quality"):
             pd.DataFrame(st.session_state["data_quality"]).to_excel(xw, sheet_name="Data quality", index=False)
         for name in ["Equity", "Drawdown %", "Month-end values", "Yearly %", "Trades", "Open at end"]:
@@ -2145,8 +2284,7 @@ def backtest_pdf(comp, chart, valid, info):
     story = [Paragraph("Kush Algo Trader - backtest report", h1)]
     story += [table(pd.DataFrame(list(info.items()), columns=["Setting", "Value"]), 8, [62 * mm, 118 * mm]), Spacer(1, 6 * mm)]
     story += [Paragraph("Result", h2), table(comp, 8.5), Spacer(1, 2 * mm), Paragraph(
-        "UNVERIFIED: today's Nifty 50 / Nifty 100 lists are used for past years (survivorship bias, roughly 2-5% a "
-        "year too high). Yearly % = XIRR when money is added monthly, otherwise CAGR. Worst fall and year-by-year "
+        info.get("Status", "") + ". Yearly % = XIRR when money is added monthly, otherwise CAGR. Worst fall and year-by-year "
         "returns are time-weighted (deposits removed).", small), Spacer(1, 3 * mm), img_eq]
     ex, taxes, sel = extra_tables(valid)
     if len(ex):
@@ -2157,6 +2295,13 @@ def backtest_pdf(comp, chart, valid, info):
     bt_ = st.session_state.get("bt") or {}
     if bt_.get("sens") is not None:
         story += [Spacer(1, 4 * mm), Paragraph("Sensitivity checks (C+)", h2), table(bt_["sens"], 7.5)]
+    if bt_.get("reality") is not None:
+        story += [Spacer(1, 4 * mm), Paragraph("Reality check: real Nifty200 Momentum 30 fund", h2),
+                  table(bt_["reality"], 7.5), Paragraph(
+                      "The fund's price is real money (no survivorship bias, fees included, before tax).", small)]
+    if (bt_.get("pit") or {}).get("missing"):
+        story += [Spacer(1, 2 * mm), Paragraph("Index members with no Yahoo prices (could not be picked): "
+                                               + ", ".join(bt_["pit"]["missing"]), small)]
     story += [PageBreak(), img_dd, Spacer(1, 4 * mm), img_yr, PageBreak()]
     yt = yearly.reset_index().rename(columns={"index": "Year"})
     yt.columns = ["Year"] + list(yearly.columns)
@@ -2172,7 +2317,9 @@ def backtest_pdf(comp, chart, valid, info):
         od = od[["Strategy"] + [c for c in od.columns if c != "Strategy"]]
         story += [PageBreak(), Paragraph("Still open at the end", h2), table(od, 7)]
     story += [Spacer(1, 6 * mm), Paragraph(
-        "Limitations: today's Nifty 50 / Nifty 100 lists are used for the past (survivorship bias); dividend- and "
+        "Limitations: " + ("index lists are real only from Jan 2015 and merged / delisted companies missing on Yahoo "
+        "cannot be picked; " if (st.session_state.get("bt") or {}).get("pit") else
+        "today's Nifty 50 / Nifty 100 lists are used for the past (survivorship bias); ") + "dividend- and "
         "split-adjusted Yahoo prices (free, unofficial); orders fill at the next open plus slippage (no circuit limits "
         "or partial fills); tax rules by sale date without surcharge or grandfathering. Past results do not guarantee "
         "future results. Paper / research only, not investment advice.", small)]
@@ -2740,6 +2887,10 @@ def page_settings():
                    "per stock sold, worked out for each order. Slippage above is added on top. "
                    "When off, the flat 'Trading cost per side' is used.")
     st.caption("With itemised charges on, 'Trading cost per side' is used only for the A / B comparison strategies.")
+    st.toggle("Real index lists in backtests (point-in-time)", key="use_pit",
+              help="Each month C and C+ choose only from stocks that were really in Nifty 50 / Nifty 100 on that date "
+                   "(NSE changes since Jan 2015), including companies that later dropped out. This removes most of the "
+                   "survivorship bias. Off = today's lists for all past years (results look too good).")
 
     with st.expander("Breakout strategies A / B (comparison only)"):
         d1, d2 = st.columns(2)

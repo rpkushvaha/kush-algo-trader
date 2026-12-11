@@ -219,3 +219,46 @@ def zerodha_charges(side, value, on=None):
     c["gst"] = 0.18 * (c["brokerage"] + c["exchange"] + c["sebi"])
     c["total"] = sum(c.values())
     return c
+
+
+# ------------------------------------------------------------------------------- point-in-time universe
+def pit_spans(intervals, live=None, asof=None):
+    """Membership spans from an intervals table (columns current_symbol, start, end; end exclusive, empty = still in).
+
+    `live` (today's official list) and `asof` (last date the table covers) join the table to today: a stock in
+    `live` but not open in the table enters the day after `asof`; an open stock missing from `live` leaves then.
+    Returns {symbol: [(start, end or None), ...]} with Timestamps."""
+    spans = {}
+    for r in intervals.itertuples(index=False):
+        end = None if (r.end is None or (isinstance(r.end, float) and math.isnan(r.end)) or r.end == "") else pd.Timestamp(r.end)
+        spans.setdefault(r.current_symbol, []).append((pd.Timestamp(r.start), end))
+    if live is not None and asof is not None:
+        cut = pd.Timestamp(asof) + pd.Timedelta(days=1)
+        live = set(live)
+        for s, sp in spans.items():
+            if s not in live:
+                spans[s] = [(a, cut if b is None else b) for a, b in sp]
+        for s in live:
+            if not any(b is None for _, b in spans.get(s, [])):
+                spans.setdefault(s, []).append((cut, None))
+    return spans
+
+
+def member_mask(spans, dates, cover_from=None):
+    """Boolean array: was the stock in the index on each date? Dates before `cover_from` (where the
+    table starts) use the list of `cover_from` itself, the earliest known real list."""
+    d = pd.DatetimeIndex(dates)
+    if cover_from is not None:
+        d = d.where(d >= pd.Timestamp(cover_from), pd.Timestamp(cover_from))
+    out = np.zeros(len(d), dtype=bool)
+    for a, b in spans or []:
+        out |= (d >= a) & ((d < b) if b is not None else True)
+    return out
+
+
+def pit_symbols(spans, start, end, cover_from=None):
+    """Every symbol that was in the index at any time between start and end."""
+    s0, e0 = pd.Timestamp(start), pd.Timestamp(end)
+    if cover_from is not None:
+        s0, e0 = max(s0, pd.Timestamp(cover_from)), max(e0, pd.Timestamp(cover_from))
+    return sorted(k for k, sp in spans.items() if any(a <= e0 and (b is None or b > s0) for a, b in sp))

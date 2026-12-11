@@ -139,3 +139,18 @@ def test_zerodha_sell_charges_include_dp():
     c = kc.zerodha_charges("sell", 100000, date(2026, 1, 1))
     assert c["stamp"] == 0 and c["dp"] == pytest.approx(15.93)
     assert c["total"] == pytest.approx(100 + 2.97 + 0.10 + 0.5526 + 15.93, abs=1e-4)
+
+
+def test_point_in_time_membership():
+    iv = pd.DataFrame({"current_symbol": ["AAA", "BBB", "CCC", "AAA"],
+                       "start": ["2015-01-01", "2015-01-01", "2018-03-29", "2020-06-26"],
+                       "end": ["2018-03-29", None, None, None]})
+    sp = kc.pit_spans(iv, live=["AAA", "CCC", "DDD"], asof="2026-11-30")
+    dates = pd.to_datetime(["2014-06-30", "2018-03-28", "2018-03-29", "2020-06-26", "2026-12-31"])
+    cf = "2015-01-01"
+    assert list(kc.member_mask(sp["AAA"], dates, cf)) == [True, True, False, True, True]
+    assert list(kc.member_mask(sp["BBB"], dates, cf)) == [True, True, True, True, False]   # left: not in today's list
+    assert list(kc.member_mask(sp["CCC"], dates, cf)) == [False, False, True, True, True]
+    assert list(kc.member_mask(sp["DDD"], dates, cf)) == [False, False, False, False, True]  # joined after the table
+    assert kc.pit_symbols(sp, "2016-01-01", "2017-12-31", cf) == ["AAA", "BBB"]
+    assert kc.pit_symbols(sp, "2008-01-01", "2010-12-31", cf) == ["AAA", "BBB"]           # before 2015: Jan 2015 list

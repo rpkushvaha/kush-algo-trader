@@ -74,3 +74,34 @@ def test_deposits_are_not_profit(app):
     never = mk & False                              # stays in cash, so value = start + deposits exactly
     r = g["run_momentum"](data, never, 100000, 8, 0.002, vol_score=True, monthly_add=5000)
     assert r["equity"].iloc[-1] == pytest.approx(100000 + 5000 * len(r["deposits"]))
+
+
+def test_point_in_time_lists_used_in_backtest():
+    g = run_app("Backtest", buttons=[True])
+    bt = g["st"].session_state["bt"]
+    assert bt["pit"] is not None and bt["pit"]["coverage"] is not None
+    assert len(bt["pit"]["syms"]) > 100                   # includes companies that later left the index
+    assert g["data_status"](bt).startswith("POINT-IN-TIME")  # 10-year test starts after Jan 2015
+    r = bt["results"][g["TEST_CP"]]
+    assert r["checks"] == []
+
+
+def test_only_real_members_are_picked(app):
+    g, data, mk = app
+    import pandas as pd
+    import kush_calc as kc
+    syms = [g["short_name"](s) for s in data]
+    half = sorted(syms)[: len(syms) // 2]
+    # first half of the stocks are members until mid-2022, the rest only after that
+    iv = pd.DataFrame({"current_symbol": syms, "start": ["2015-01-01" if s in half else "2022-07-01" for s in syms],
+                       "end": ["2022-07-01" if s in half else None for s in syms]})
+    sp = kc.pit_spans(iv)
+    r = g["run_momentum"](data, None, 100000, 8, 0.002, vol_score=True, charges=True, tax=True,
+                          spans=sp, cover_from="2015-01-01")
+    assert r["checks"] == []
+    for row in r["selections"].itertuples():
+        held = [x.strip() for x in row.Hold.split(",") if x.strip()]
+        allowed = half if pd.Timestamp(row.Date) < pd.Timestamp("2022-07-01") else [s for s in syms if s not in half]
+        assert set(held) <= set(allowed), (row.Date, held)
+    # nothing bought before July 2022 is still held at the end
+    assert all(pd.Timestamp(d) >= pd.Timestamp("2022-07-01") for d in r["open"]["Entry date"])
