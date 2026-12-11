@@ -13,7 +13,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "2.0"
+APP_VERSION = "2.0.1"
 APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -1012,7 +1012,8 @@ def load_universe(syms, period):
     nifty = raw.pop("^NSEI", None)
     sensex = raw.pop("^BSESN", None)
     etf = raw.pop("NIFTYBEES.NS", None)
-    st.session_state["bench_etf"] = etf
+    # the ETF had a 1:10 split in Dec 2019 that Yahoo does not always adjust: clean it like the stocks
+    st.session_state["bench_etf"] = fix_glitches(etf) if etf is not None and len(etf) > 5 else etf
     if old_test and sensex is not None:
         # Yahoo has Nifty 50 only from Sept 2007: before that, use Sensex scaled to join the Nifty line
         if nifty is None or nifty.empty:
