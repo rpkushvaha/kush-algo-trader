@@ -154,3 +154,12 @@ def test_point_in_time_membership():
     assert list(kc.member_mask(sp["DDD"], dates, cf)) == [False, False, False, False, True]  # joined after the table
     assert kc.pit_symbols(sp, "2016-01-01", "2017-12-31", cf) == ["AAA", "BBB"]
     assert kc.pit_symbols(sp, "2008-01-01", "2010-12-31", cf) == ["AAA", "BBB"]           # before 2015: Jan 2015 list
+
+
+def test_point_in_time_files_have_right_sizes():
+    import os
+    root = os.path.join(os.path.dirname(__file__), "..", "data", "pit")
+    for name, size in (("NIFTY50", 50), ("NIFTY100", 100)):
+        sp = kc.pit_spans(pd.read_csv(os.path.join(root, f"{name}.csv"), dtype=str))
+        for d in pd.date_range("2000-01-31", "2026-11-30", freq="QE"):
+            assert sum(kc.member_mask(v, [d])[0] for v in sp.values()) == size, (name, d)

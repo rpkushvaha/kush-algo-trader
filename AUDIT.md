@@ -4,15 +4,15 @@ Priority used: data accuracy > calculation accuracy > risk control > realistic e
 
 ## Readiness: AMBER – research and paper trading only
 
-The engine's calculations are tested and reconciled. Since v2.1 backtests from 2015 use real (point-in-time)
-index lists; earlier years and merged / delisted companies without prices are still not validated (see D1).
+The engine's calculations are tested and reconciled. Since v2.2 backtests use real (point-in-time) index lists
+for 2000-2026; merged / delisted companies without free prices are still missing (see D1).
 No live trading exists in the app.
 
 ## Findings
 
 | # | Area | Finding | Severity | Status in v2.0 |
 |---|------|---------|----------|----------------|
-| D1 | Data | Backtests use today's Nifty 50 / Next 50 lists for all past years (survivorship bias). Research suggests 2–5% a year overstatement. | Critical | **Mostly fixed in v2.1** for 2015 onwards: point-in-time Nifty 50 / Nifty 100 lists (data/pit, from marketcalls/india-index-pit-universe, rebuilt from NSE press releases and checked against archived official lists). C and C+ rank only real members on each date; ex-members are sold at the next rebalance. Before 2015 the Jan 2015 list is used (status PARTLY VERIFIED). Merged / delisted companies with no Yahoo prices cannot be picked; the app lists them and shows the % of members with prices. A real Nifty200 Momentum 30 ETF is shown as a reality check. |
+| D1 | Data | Backtests use today's Nifty 50 / Next 50 lists for all past years (survivorship bias). Research suggests 2–5% a year overstatement. | Critical | **Fixed in v2.1 / v2.2**: point-in-time Nifty 50 / Nifty 100 lists for 2000-2026 (data/pit: 2015+ from marketcalls/india-index-pit-universe; 2000-2014 rebuilt from NSE press releases, matching NSE's official CNX 100 list of Dec 2005 exactly). C and C+ rank only real members on each date; ex-members are sold at the next rebalance. Merged / delisted companies with no Yahoo prices cannot be picked; the app lists them and shows the % of members with prices. A real Nifty200 Momentum 30 ETF is shown as a reality check. |
 | D2 | Data | Yahoo Finance is free and unofficial; prices are split/dividend-adjusted; old data has bad ticks. | High | Cleaner for spikes, unadjusted splits and bad opens (since v1.26); new Data quality table (coverage, missing %, cleaned). Licensed data (NSE/vendor) still needed for validation. |
 | C1 | Returns | With monthly deposits, "Return by year" and "Worst fall" were computed on the raw value, so deposits inflated yearly returns and hid falls. | Critical | Fixed: time-weighted unit values (NAV) remove deposits; yearly returns and drawdown use them. XIRR kept for the investor's own return. |
 | C2 | Tax | One tax rate (today's) applied to every year; short- and long-term decided on the first purchase date even after top-ups. | High | Fixed: rates by sale date (10%/15%/20% short-term; long-term exempt to Mar 2018, 10% above ₹1 L, 12.5% above ₹1.25 L), cess 3%/4%, set-off and carry-forward, FIFO lots. Surcharge and 2018 grandfathering not modelled. |
@@ -43,7 +43,7 @@ No live trading exists in the app.
 
 ## Not done (needs data, money or a decision)
 
-1. Prices of merged / delisted members (not on Yahoo) – would need NSE bhavcopy archives with corporate-action adjustment; membership before 2015 – needs press releases from 2000–2014.
+1. Prices of merged / delisted members (not on Yahoo) – would need NSE bhavcopy archives with corporate-action adjustment.
 2. Raw (unadjusted) price set and corporate-action table – Yahoo provides adjusted prices only.
 3. Live trading through Zerodha – not built; requires Kite Connect (₹500/month), static IP and the user's approval.
 4. Sector exposure, liquidity-based slippage, circuit and suspension handling, VWAP fills.

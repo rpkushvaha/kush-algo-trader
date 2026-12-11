@@ -81,7 +81,7 @@ def test_point_in_time_lists_used_in_backtest():
     bt = g["st"].session_state["bt"]
     assert bt["pit"] is not None and bt["pit"]["coverage"] is not None
     assert len(bt["pit"]["syms"]) > 100                   # includes companies that later left the index
-    assert g["data_status"](bt).startswith("POINT-IN-TIME")  # 10-year test starts after Jan 2015
+    assert g["data_status"](bt).startswith("POINT-IN-TIME")
     r = bt["results"][g["TEST_CP"]]
     assert r["checks"] == []
 

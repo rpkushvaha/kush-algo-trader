@@ -1,0 +1,353 @@
+effective_date,index,action,symbol,company,source
+2000-02-16,NIFTYNEXT50,remove,WOCKHARDT_OLD,,ind_prs10012000.pdf
+2000-02-16,NIFTYNEXT50,add,HCLINSYS,,ind_prs10012000.pdf
+2000-05-10,NIFTY50,remove,TVSMOTOR,,ind_prs26042000.pdf
+2000-05-10,NIFTY50,add,DABUR,,ind_prs26042000.pdf
+2000-05-10,NIFTYNEXT50,remove,DABUR,,ind_prs26042000.pdf
+2000-05-10,NIFTYNEXT50,add,ASHOKLEY,,ind_prs26042000.pdf
+2000-05-24,NIFTY50,remove,IDBI,,ind_prs24042000.pdf
+2000-05-24,NIFTY50,remove,EIHLTD,,ind_prs24042000.pdf
+2000-05-24,NIFTY50,add,ZEEL,,ind_prs24042000.pdf
+2000-05-24,NIFTY50,add,HCLINSYS,,ind_prs24042000.pdf
+2000-05-24,NIFTYNEXT50,remove,ZEEL,,ind_prs24042000.pdf
+2000-05-24,NIFTYNEXT50,remove,HCLINSYS,,ind_prs24042000.pdf
+2000-05-24,NIFTYNEXT50,add,HFCL,,ind_prs24042000.pdf
+2000-05-24,NIFTYNEXT50,add,ROLTA,,ind_prs24042000.pdf
+2000-09-01,NIFTY50,remove,BANKINDIA,,ind_prs20072000.pdf
+2000-09-01,NIFTY50,add,DIGITALGLO,,ind_prs20072000.pdf
+2000-09-01,NIFTYNEXT50,remove,DIGITALGLO,,ind_prs20072000.pdf
+2000-09-01,NIFTYNEXT50,remove,ASIANHOTEL,,ind_prs20072000.pdf
+2000-09-01,NIFTYNEXT50,add,INDIACEM,,ind_prs20072000.pdf
+2000-09-01,NIFTYNEXT50,add,FINCABLES,,ind_prs20072000.pdf
+2000-09-20,NIFTYNEXT50,remove,STER,,ind_prs11092000.pdf
+2000-09-20,NIFTYNEXT50,add,AUROPHARMA,,ind_prs11092000.pdf
+2001-07-18,NIFTYNEXT50,remove,LUPINLAB,,ind_prs16072001.pdf
+2001-07-18,NIFTYNEXT50,add,FLEXTRONSW,,ind_prs16072001.pdf
+2001-10-30,NIFTYNEXT50,remove,SBPHARMA,,ind_prs16102001.pdf
+2001-10-30,NIFTYNEXT50,add,INDOGULF,,ind_prs16102001.pdf
+2002-01-17,NIFTY50,remove,HCLINSYS,,ind_prs14122001.pdf
+2002-01-17,NIFTY50,remove,KOCHIREFIN,,ind_prs14122001.pdf
+2002-01-17,NIFTY50,add,SUNPHARMA,,ind_prs14122001.pdf
+2002-01-17,NIFTY50,add,WIPRO,,ind_prs14122001.pdf
+2002-01-17,NIFTYNEXT50,remove,SUNPHARMA,,ind_prs14122001.pdf
+2002-01-17,NIFTYNEXT50,remove,ITCHOTEL,,ind_prs14122001.pdf
+2002-01-17,NIFTYNEXT50,remove,BURROUGHS,,ind_prs14122001.pdf
+2002-01-17,NIFTYNEXT50,add,BPCL,,ind_prs14122001.pdf
+2002-01-17,NIFTYNEXT50,add,GTL,,ind_prs14122001.pdf
+2002-01-17,NIFTYNEXT50,add,MOREPENLAB,,ind_prs14122001.pdf
+2002-01-25,NIFTY50,remove,RECKITT,,ind_prs14122001.pdf
+2002-01-25,NIFTY50,add,ICICIBANK,,ind_prs14122001.pdf
+2002-01-25,NIFTYNEXT50,remove,ICICIBANK,,ind_prs14122001.pdf
+2002-01-25,NIFTYNEXT50,add,TATACOMM,,ind_prs14122001.pdf
+2002-01-29,NIFTYNEXT50,remove,APTECHT,,ind_prs24012002.pdf
+2002-01-29,NIFTYNEXT50,add,MOSERBAER,,ind_prs24012002.pdf
+2002-05-31,NIFTY50,remove,ICICI,,ind_prs16052002.pdf
+2002-05-31,NIFTY50,add,TATACOMM,,ind_prs16052002.pdf
+2002-05-31,NIFTYNEXT50,remove,TATACOMM,,ind_prs16052002.pdf
+2002-05-31,NIFTYNEXT50,add,POLARIS,,ind_prs16052002.pdf
+2002-10-10,NIFTY50,remove,RPL_OLD,,ind_prs25092002.pdf
+2002-10-10,NIFTY50,add,SCI,,ind_prs25092002.pdf
+2002-10-28,NIFTY50,remove,ASIANPAINT,,ind_prs16092002.pdf
+2002-10-28,NIFTY50,remove,PGHH,,ind_prs16092002.pdf
+2002-10-28,NIFTY50,add,HCLTECH,,ind_prs16092002.pdf
+2002-10-28,NIFTY50,add,BPCL,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,PHILIPS,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,CADBURY,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,BATAINDIA,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,WARTSILA,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,BOMDYEING,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,UPL,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,SPIC,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,BPCL,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,remove,NAGARFERT,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,CMC,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,BEL,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,WOCKPHARMA,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,CUMMINSIND,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,BANKINDIA,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,SANOFI,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,HINDZINC,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,CONCOR,,ind_prs16092002.pdf
+2002-10-28,NIFTYNEXT50,add,KOTAKBANK,,ind_prs16092002.pdf
+2003-03-19,NIFTYNEXT50,remove,INDOGULF,,ind_prs13032003.pdf
+2003-03-19,NIFTYNEXT50,add,SAIL,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,remove,ABBOTINDIA,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,remove,CARRIERAIR,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,remove,HINDZINC,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,remove,TATAINFOTE,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,add,OFSS,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,add,ASIANPAINT,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,add,PNB,,ind_prs13032003.pdf
+2003-04-01,NIFTYNEXT50,add,IDBI,,ind_prs13032003.pdf
+2003-04-07,NIFTYNEXT50,remove,SILVERLINE,,ind_prs13032003.pdf
+2003-04-07,NIFTYNEXT50,add,TVSMOTOR,,ind_prs13032003.pdf
+2003-05-02,NIFTY50,remove,CASTROLIND,,ind_prs13032003.pdf
+2003-05-02,NIFTY50,remove,NOVARTIND,,ind_prs13032003.pdf
+2003-05-02,NIFTY50,add,NATIONALUM,,ind_prs13032003.pdf
+2003-05-02,NIFTY50,add,GAIL,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,remove,GILLETTE,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,remove,GERMANREM,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,remove,RAMCOCEM,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,remove,ORCHIDCHEM,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,add,MPHASIS,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,add,TTML,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,add,ANDHRABANK,,ind_prs13032003.pdf
+2003-05-02,NIFTYNEXT50,add,AXISBANK,,ind_prs13032003.pdf
+2003-08-04,NIFTY50,remove,NESTLEIND,,ind_prs18062003.pdf
+2003-08-04,NIFTY50,add,SAIL,,ind_prs18062003.pdf
+2003-08-04,NIFTYNEXT50,remove,SAIL,,ind_prs18062003.pdf
+2003-08-04,NIFTYNEXT50,remove,GLOBALTRUST,,ind_prs18062003.pdf
+2003-08-04,NIFTYNEXT50,remove,PENTAMEDIA,,ind_prs18062003.pdf
+2003-08-04,NIFTYNEXT50,add,BHARTIARTL,,ind_prs18062003.pdf
+2003-08-04,NIFTYNEXT50,add,NIRMA,,ind_prs18062003.pdf
+2003-08-04,NIFTYNEXT50,add,UNIONBANK,,ind_prs18062003.pdf
+2004-03-01,NIFTY50,remove,GSKCONS,,ind_prs16012004.pdf
+2004-03-01,NIFTY50,remove,NIITLTD,,ind_prs16012004.pdf
+2004-03-01,NIFTY50,add,BHARTIARTL,,ind_prs16012004.pdf
+2004-03-01,NIFTY50,add,MARUTI,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,BHARTIARTL,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,ICI,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,HFCL,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,EMERCK,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,GTL,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,ROLTA,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,INDIACEM,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,ESCORTS,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,THOMASCOOK,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,FINCABLES,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,TITAN,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,remove,MOREPENLAB,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,CANBK,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,BOSCHLTD,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,BHARATFORG,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,ZYDUSLIFE,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,KOCHIREFIN,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,GILLETTE,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,IBP,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,JSWSTEEL,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,MRPL,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,BRPL,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,IOB,,ind_prs16012004.pdf
+2004-03-01,NIFTYNEXT50,add,SYNDIBANK,,ind_prs16012004.pdf
+2004-04-12,NIFTY50,remove,DIGITALGLO,,ind_prs26032004.pdf
+2004-04-12,NIFTY50,add,ONGC,,ind_prs26032004.pdf
+2004-05-24,NIFTY50,remove,LT,,ind_prs19052004.pdf
+2004-05-24,NIFTY50,add,PNB,,ind_prs19052004.pdf
+2004-05-24,NIFTYNEXT50,remove,PNB,,ind_prs19052004.pdf
+2004-05-24,NIFTYNEXT50,add,VIJAYABANK,,ind_prs19052004.pdf
+2004-12-10,NIFTY50,remove,BRITANNIA,,ind_prs29102004.pdf
+2004-12-10,NIFTY50,add,LT,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,remove,CONCOR,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,remove,GILLETTE,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,remove,MRPL,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,remove,BOSCHLTD,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,add,BIOCON,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,add,JPASSOCIAT,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,add,LUPIN,,ind_prs29102004.pdf
+2004-12-10,NIFTYNEXT50,add,PATNI,,ind_prs29102004.pdf
+2005-02-21,NIFTYNEXT50,remove,JSWSTEEL,,ind_prs16022005.pdf
+2005-02-21,NIFTYNEXT50,add,STER,,ind_prs16022005.pdf
+2005-02-25,NIFTY50,remove,INDHOTEL,,ind_prs12012005.pdf
+2005-02-25,NIFTY50,add,TCS,,ind_prs12012005.pdf
+2005-09-26,NIFTY50,remove,COLPAL,,ind_prs23082005.pdf
+2005-09-26,NIFTY50,add,JETAIRWAYS,,ind_prs23082005.pdf
+2006-02-03,NIFTYNEXT50,remove,FLEXTRONSW,Flextronics Software Systems Ltd.,ind_prs01022006_1.pdf
+2006-02-03,NIFTYNEXT50,add,CONCOR,Container Corporation of India Ltd.,ind_prs01022006_1.pdf
+2006-03-02,NIFTYNEXT50,remove,CMC,CMC Ltd.,ind_prs01022006_1.pdf
+2006-03-02,NIFTYNEXT50,add,RELCAPITAL,Reliance Capital Ltd.,ind_prs01022006_1.pdf
+2006-06-27,NIFTY50,remove,SCI,Shipping Corporation of India Ltd.,ind_prs21062006.pdf
+2006-06-27,NIFTY50,remove,TATACHEM,Tata Chemicals Ltd.,ind_prs21062006.pdf
+2006-06-27,NIFTY50,add,SUZLON,Suzlon Energy Ltd.,ind_prs21062006.pdf
+2006-06-27,NIFTY50,add,SIEMENS,Siemens Ltd.,ind_prs21062006.pdf
+2006-06-27,NIFTYNEXT50,remove,SIEMENS,Siemens Ltd.,ind_prs21062006.pdf
+2006-06-27,NIFTYNEXT50,add,IDFC,Infrastructure Development Finance Co. Ltd.,ind_prs21062006.pdf
+2006-09-01,NIFTY50,remove,TATACONSUM,Tata Tea Ltd.,ind_prs20072006_1.pdf
+2006-09-01,NIFTY50,add,RCOM,Reliance Communications Ltd.,ind_prs20072006_1.pdf
+2006-09-22,NIFTYNEXT50,remove,KOCHIREFIN,Kochi Refineries Ltd.,ind_prs08092006_1.pdf
+2006-09-22,NIFTYNEXT50,add,RPL,Reliance Petroleum Ltd.,ind_prs08092006_1.pdf
+2006-11-08,NIFTYNEXT50,remove,GESHIP,Great Eastern Shipping Co. Ltd.,ind_prs03112006.pdf
+2006-11-08,NIFTYNEXT50,add,INDHOTEL,Indian Hotels Co. Ltd.,ind_prs03112006.pdf
+2007-04-04,NIFTY50,remove,ORIENTBANK,Oriental Bank of Commerce,ind_prs20022007.pdf
+2007-04-04,NIFTY50,remove,JETAIRWAYS,Jet Airways (India) Ltd.,ind_prs20022007.pdf
+2007-04-04,NIFTY50,add,STER,Sterlite Industries (India) Ltd.,ind_prs20022007.pdf
+2007-04-04,NIFTY50,add,RPL,Reliance Petroleum Ltd.,ind_prs20022007.pdf
+2007-04-04,NIFTYNEXT50,remove,STER,Sterlite Industries (India) Ltd.,ind_prs20022007.pdf
+2007-04-04,NIFTYNEXT50,remove,RPL,Reliance Petroleum Ltd.,ind_prs20022007.pdf
+2007-04-04,NIFTYNEXT50,add,TECHM,Tech Mahindra Ltd.,ind_prs20022007.pdf
+2007-04-04,NIFTYNEXT50,add,ULTRACEMCO,UltraTech Cement Ltd.,ind_prs20022007.pdf
+2007-06-04,NIFTYNEXT50,remove,IBP,IBP Co. Ltd.,ind_prs17052007.pdf
+2007-06-04,NIFTYNEXT50,add,GMRAIRPORT,GMR Infrastructure Ltd.,ind_prs17052007.pdf
+2007-09-24,NIFTY50,remove,DABUR,Dabur India Ltd.,ind_prs10082007.pdf
+2007-09-24,NIFTY50,add,NTPC,NTPC Ltd.,ind_prs10082007.pdf
+2007-10-05,NIFTY50,remove,IPCL,Indian Petrochemicals Corporation Ltd.,ind_prs12092007.pdf
+2007-10-05,NIFTY50,add,UNITECH,Unitech Ltd.,ind_prs12092007.pdf
+2007-12-12,NIFTY50,remove,MTNL,Mahanagar Telephone Nigam Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTY50,remove,HINDPETRO,Hindustan Petroleum Corporation Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTY50,add,IDEA,Idea Cellular Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTY50,add,CAIRN,Cairn India Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTYNEXT50,remove,POLARIS,Polaris Software Lab Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTYNEXT50,remove,BRPL,Bongaigaon Refinery & Petrochemicals Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTYNEXT50,remove,INGERRAND,Ingersoll Rand (India) Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTYNEXT50,add,ABIRLANUVO,Aditya Birla Nuvo Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTYNEXT50,add,PFC,Power Finance Corporation Ltd.,ind_prs30102007.pdf
+2007-12-12,NIFTYNEXT50,add,UNITDSPR,United Spirits Ltd.,ind_prs30102007.pdf
+2008-02-15,NIFTYNEXT50,remove,PEL,Nicholas Piramal Ltd.,ind_prs31012008_1.pdf
+2008-02-15,NIFTYNEXT50,add,JINDALSTEL,Jindal Steel & Power Ltd.,ind_prs31012008_1.pdf
+2008-03-14,NIFTY50,remove,GLAXO,Glaxosmithkline Pharmaceuticals Ltd.,ind_prs31012008_2.pdf
+2008-03-14,NIFTY50,add,DLF,DLF Ltd.,ind_prs31012008_2.pdf
+2008-03-14,NIFTYNEXT50,remove,PUNJABTRAC,Punjab Tractors Ltd.,ind_prs31012008_2.pdf
+2008-03-14,NIFTYNEXT50,add,RNRL,Reliance Natural Resources Ltd.,ind_prs31012008_2.pdf
+2008-03-14,NIFTY50,remove,BAJAJHLDNG,Bajaj Auto Ltd. (old company; became Bajaj Holdings after the demerger),ind_prs26022008.pdf
+2008-03-14,NIFTY50,add,POWERGRID,Power Grid Corporation of India Ltd.,ind_prs26022008.pdf
+2008-06-23,NIFTYNEXT50,remove,PFIZER,Pfizer Ltd.,ind_prs09052008.pdf
+2008-06-23,NIFTYNEXT50,remove,TVSMOTOR,TVS Motor Company Ltd.,ind_prs09052008.pdf
+2008-06-23,NIFTYNEXT50,add,HDIL,Housing Development and Infrastructure Ltd.,ind_prs09052008.pdf
+2008-06-23,NIFTYNEXT50,add,JSWSTEEL,JSW Steel Ltd.,ind_prs09052008.pdf
+2008-09-10,NIFTY50,remove,DRREDDY,Dr. Reddy's Laboratories Ltd.,ind_prs29072008.pdf
+2008-09-10,NIFTY50,add,RPOWER,Reliance Power Ltd.,ind_prs29072008.pdf
+2008-09-10,NIFTYNEXT50,remove,AUROPHARMA,Aurobindo Pharma Ltd.,ind_prs29072008.pdf
+2008-09-10,NIFTYNEXT50,add,ADANIPORTS,Mundra Port & SEZ Ltd.,ind_prs29072008.pdf
+2008-12-29,NIFTYNEXT50,remove,ZYDUSLIFE,Cadila Healthcare Ltd.,ind_prs16122008.pdf
+2008-12-29,NIFTYNEXT50,add,DRREDDY,Dr. Reddy's Laboratories Ltd.,ind_prs16122008.pdf
+2009-01-12,NIFTY50,remove,SATYAMCOMP,Satyam Computer Services Ltd.,ind_prs07012009.pdf
+2009-01-12,NIFTY50,add,RELCAPITAL,Reliance Capital Ltd.,ind_prs07012009.pdf
+2009-01-12,NIFTYNEXT50,remove,RELCAPITAL,Reliance Capital Ltd.,ind_prs07012009.pdf
+2009-01-12,NIFTYNEXT50,add,GLENMARK,Glenmark Pharmaceuticals Ltd.,ind_prs07012009.pdf
+2009-03-27,NIFTY50,remove,ZEEL,Zee Entertainment Enterprises Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTY50,add,AXISBANK,Axis Bank Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,remove,AXISBANK,Axis Bank Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,remove,INGVYSYABK,ING Vysya Bank Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,remove,NIRMA,Nirma Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,remove,SANOFI,Aventis Pharma Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,add,ADANIENT,Adani Enterprises Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,add,GLAXO,Glaxosmithkline Pharmaceuticals Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,add,VEDL,Sesa Goa Ltd.,ind_prs10022009.pdf
+2009-03-27,NIFTYNEXT50,add,MRPL,Mangalore Refinery & Petrochemicals Ltd.,ind_prs10022009.pdf
+2009-06-17,NIFTY50,remove,RPL,Reliance Petroleum Ltd.,ind_prs19052009.pdf
+2009-06-17,NIFTY50,add,JINDALSTEL,Jindal Steel & Power Ltd.,ind_prs19052009.pdf
+2009-06-17,NIFTYNEXT50,remove,JINDALSTEL,Jindal Steel & Power Ltd.,ind_prs19052009.pdf
+2009-06-17,NIFTYNEXT50,add,HINDPETRO,Hindustan Petroleum Corporation Ltd.,ind_prs19052009.pdf
+2009-10-20,NIFTY50,remove,NATIONALUM,National Aluminium Co. Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTY50,remove,TATACOMM,Tata Communications Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTY50,add,JPASSOCIAT,Jaiprakash Associates Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTY50,add,IDFC,Infrastructure Development Finance Co. Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,JPASSOCIAT,Jaiprakash Associates Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,IDFC,Infrastructure Development Finance Co. Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,VIJAYABANK,Vijaya Bank,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,CHENNPETRO,Chennai Petroleum Corporation Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,APOLLOTYRE,Apollo Tyres Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,RAYMOND,Raymond Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,remove,WOCKPHARMA,Wockhardt Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,BAJAJ-AUTO,Bajaj Auto Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,CGPOWER,Crompton Greaves Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,UPL,United Phosphorus Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,EMBDL,Indiabulls Real Estate Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,ZEEL,Zee Entertainment Enterprises Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,COLPAL,Colgate Palmolive (India) Ltd.,ind_prs04092009.pdf
+2009-10-20,NIFTYNEXT50,add,FEDERALBNK,Federal Bank Ltd.,ind_prs04092009.pdf
+2010-04-08,NIFTY50,remove,GRASIM,Grasim Industries Ltd.,ind_prs24022010.pdf
+2010-04-08,NIFTY50,add,KOTAKBANK,Kotak Mahindra Bank Ltd.,ind_prs24022010.pdf
+2010-04-08,NIFTYNEXT50,remove,KOTAKBANK,Kotak Mahindra Bank Ltd.,ind_prs24022010.pdf
+2010-04-08,NIFTYNEXT50,remove,MOSERBAER,Moser Baer India Ltd.,ind_prs24022010.pdf
+2010-04-08,NIFTYNEXT50,add,TORNTPOWER,Torrent Power Ltd.,ind_prs24022010.pdf
+2010-04-08,NIFTYNEXT50,add,PUNJLLOYD,Punj Lloyd Ltd.,ind_prs24022010.pdf
+2010-10-01,NIFTY50,remove,ABB,ABB Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTY50,remove,IDEA,Idea Cellular Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTY50,remove,UNITECH,Unitech Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTY50,add,BAJAJ-AUTO,Bajaj Auto Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTY50,add,DRREDDY,Dr. Reddy's Laboratories Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTY50,add,VEDL,Sesa Goa Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,remove,BAJAJ-AUTO,Bajaj Auto Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,remove,DRREDDY,Dr. Reddy's Laboratories Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,remove,VEDL,Sesa Goa Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,remove,TTML,Tata Teleservices (Maharashtra) Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,add,GRASIM,Grasim Industries Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,add,RECLTD,Rural Electrification Corporation Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,add,SHRIRAMFIN,Shriram Transport Finance Co. Ltd.,ind_prs18082010.pdf
+2010-10-01,NIFTYNEXT50,add,YESBANK,Yes Bank Ltd.,ind_prs18082010.pdf
+2010-10-07,NIFTYNEXT50,remove,ZEEL,Zee Entertainment Enterprises Ltd.,ind_prs01102010.pdf
+2010-10-07,NIFTYNEXT50,remove,RNRL,Reliance Natural Resources Ltd.,ind_prs01102010.pdf
+2010-10-07,NIFTYNEXT50,add,EXIDEIND,Exide Industries Ltd.,ind_prs01102010.pdf
+2010-10-07,NIFTYNEXT50,add,TATACHEM,Tata Chemicals Ltd.,ind_prs01102010.pdf
+2011-03-25,NIFTY50,remove,SUZLON,Suzlon Energy Ltd.,ind_prs10022011.pdf
+2011-03-25,NIFTY50,add,GRASIM,Grasim Industries Ltd.,ind_prs10022011.pdf
+2011-03-25,NIFTYNEXT50,remove,CORPBANK,Corporation Bank,ind_prs10022011.pdf
+2011-03-25,NIFTYNEXT50,remove,GRASIM,Grasim Industries Ltd.,ind_prs10022011.pdf
+2011-03-25,NIFTYNEXT50,remove,MRPL,Mangalore Refinery & Petrochemicals Ltd.,ind_prs10022011.pdf
+2011-03-25,NIFTYNEXT50,add,INDUSINDBK,IndusInd Bank Ltd.,ind_prs10022011.pdf
+2011-03-25,NIFTYNEXT50,add,TITAN,Titan Industries Ltd.,ind_prs10022011.pdf
+2011-03-25,NIFTYNEXT50,add,ZEEL,Zee Entertainment Enterprises Ltd.,ind_prs10022011.pdf
+2011-04-21,NIFTYNEXT50,remove,EMBDL,Indiabulls Real Estate Ltd.,ind_prs19042011.pdf
+2011-04-21,NIFTYNEXT50,add,COALINDIA,Coal India Ltd.,ind_prs19042011.pdf
+2011-10-10,NIFTY50,remove,RELCAPITAL,Reliance Capital Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTY50,add,COALINDIA,Coal India Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,remove,COALINDIA,Coal India Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,remove,PATNI,Patni Computer Systems Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,remove,PUNJLLOYD,Punj Lloyd Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,remove,SYNDIBANK,Syndicate Bank,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,add,BOSCHLTD,Bosch Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,add,DABUR,Dabur India Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,add,IDEA,Idea Cellular Ltd.,ind_prs25082011.pdf
+2011-10-10,NIFTYNEXT50,add,RELCAPITAL,Reliance Capital Ltd.,ind_prs25082011.pdf
+2012-04-27,NIFTY50,remove,RCOM,Reliance Communications Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTY50,remove,RPOWER,Reliance Power Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTY50,add,ASIANPAINT,Asian Paints Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTY50,add,BANKBARODA,Bank of Baroda,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,remove,ASIANPAINT,Asian Paints Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,remove,BANKBARODA,Bank of Baroda,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,remove,HDIL,Housing Development and Infrastructure Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,remove,IFCI,IFCI Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,remove,IOB,Indian Overseas Bank,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,add,DIVISLAB,Divi's Laboratories Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,add,GSKCONS,GlaxoSmithkline Consumer Healthcare Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,add,PETRONET,Petronet LNG Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,add,RCOM,Reliance Communications Ltd.,ind_prs14032012.pdf
+2012-04-27,NIFTYNEXT50,add,RPOWER,Reliance Power Ltd.,ind_prs14032012.pdf
+2012-09-28,NIFTY50,remove,SAIL,Steel Authority of India Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTY50,remove,STER,Sterlite Industries (India) Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTY50,add,LUPIN,Lupin Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTY50,add,ULTRACEMCO,UltraTech Cement Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,remove,ANDHRABANK,Andhra Bank,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,remove,BEL,Bharat Electronics Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,remove,LUPIN,Lupin Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,remove,ULTRACEMCO,UltraTech Cement Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,add,APOLLOHOSP,Apollo Hospitals Enterprises Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,add,BAJAJHLDNG,Bajaj Holdings & Investment Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,add,GODREJCP,Godrej Consumer Products Ltd.,ind_prs16082012.pdf
+2012-09-28,NIFTYNEXT50,add,SAIL,Steel Authority of India Ltd.,ind_prs16082012.pdf
+2013-04-01,NIFTY50,remove,SIEMENS,Siemens Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTY50,remove,WIPRO,Wipro Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTY50,add,INDUSINDBK,IndusInd Bank Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTY50,add,NMDC,NMDC Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,remove,BIOCON,Biocon Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,remove,GMRAIRPORT,GMR Infrastructure Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,remove,INDUSINDBK,IndusInd Bank Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,remove,TORNTPOWER,Torrent Power Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,add,BAJAJFINSV,Bajaj Finserv Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,add,SIEMENS,Siemens Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,add,TATACONSUM,Tata Global Beverages Ltd.,ind_prs13022013.pdf
+2013-04-01,NIFTYNEXT50,add,UBL,United Breweries Ltd.,ind_prs13022013.pdf
+2013-09-27,NIFTY50,remove,RELINFRA,Reliance Infrastructure Ltd.,ind_prs27082013.pdf
+2013-09-27,NIFTY50,add,WIPRO,Wipro Ltd.,ind_prs27082013.pdf
+2013-09-27,NIFTYNEXT50,remove,ASHOKLEY,Ashok Leyland Ltd.,ind_prs27082013.pdf
+2013-09-27,NIFTYNEXT50,remove,INDHOTEL,Indian Hotels Co. Ltd.,ind_prs27082013.pdf
+2013-09-27,NIFTYNEXT50,add,M&MFIN,Mahindra & Mahindra Financial Services Ltd.,ind_prs27082013.pdf
+2013-09-27,NIFTYNEXT50,add,OIL,Oil India Ltd.,ind_prs27082013.pdf
+2014-03-28,NIFTY50,remove,JPASSOCIAT,Jaiprakash Associates Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTY50,remove,RANBAXY,Ranbaxy Laboratories Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTY50,add,TECHM,Tech Mahindra Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTY50,add,UNITDSPR,United Spirits Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTYNEXT50,remove,IDBI,IDBI Bank Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTYNEXT50,remove,TECHM,Tech Mahindra Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTYNEXT50,remove,UNITDSPR,United Spirits Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTYNEXT50,add,INDUSTOWER,Bharti Infratel Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTYNEXT50,add,INGVYSYABK,ING Vysya Bank Ltd.,ind_prs27022014.pdf
+2014-03-28,NIFTYNEXT50,add,RANBAXY,Ranbaxy Laboratories Ltd.,ind_prs27022014.pdf
+2014-09-19,NIFTY50,remove,UNITDSPR,United Spirits Ltd.,ind_prs20082014.pdf
+2014-09-19,NIFTY50,add,ZEEL,Zee Entertainment Enterprises Ltd.,ind_prs20082014.pdf
+2014-09-19,NIFTYNEXT50,remove,MPHASIS,MphasiS Ltd.,ind_prs20082014.pdf
+2014-09-19,NIFTYNEXT50,remove,ZEEL,Zee Entertainment Enterprises Ltd.,ind_prs20082014.pdf
+2014-09-19,NIFTYNEXT50,add,AUROPHARMA,Aurobindo Pharma Ltd.,ind_prs20082014.pdf
+2014-09-19,NIFTYNEXT50,add,MOTHERSON,Motherson Sumi Systems Ltd.,ind_prs20082014.pdf
+2014-11-28,NIFTYNEXT50,remove,RANBAXY,Ranbaxy Laboratories Ltd.,ind_prs18112014.pdf
+2014-11-28,NIFTYNEXT50,add,RELINFRA,Reliance Infrastructure Ltd.,ind_prs18112014.pdf

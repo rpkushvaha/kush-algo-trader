@@ -17,7 +17,7 @@ except ImportError:
     YF_AVAILABLE = False
 
 IST = ZoneInfo("Asia/Kolkata")
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2"
 APP_DATE = "11 Dec 2026"
 
 # Nifty 50 list as understood in Nov 2026. Verify against niftyindices.com and edit in the sidebar if needed.
@@ -826,7 +826,7 @@ next50 = index_lists["nn50"] if index_lists["ok"] else parse_symbols(NEXT50)
 live_syms = sorted(set(symbols) | set(next50))   # Nifty 100 for strategy C+
 
 # Point-in-time index lists (who was in Nifty 50 / Nifty 100 on each date), see data/pit/README.md
-PIT_FROM, PIT_ASOF = "2015-01-01", "2026-11-30"
+PIT_FROM, PIT_ASOF = "2000-01-01", "2026-11-30"
 MOM_ETFS = ["MOM30IETF.NS", "MOMOMENTUM.NS", "MOMENTUM30.NS"]   # real Nifty200 Momentum 30 ETFs (reality check)
 
 
@@ -880,10 +880,10 @@ def data_status(bt):
         return "UNVERIFIED - today's Nifty 50 / Nifty 100 lists used for the past (survivorship bias)"
     cov = f"{pit['coverage']}%" if pit.get("coverage") is not None else "n/a"
     if pd.Timestamp(bt["start"]) >= pd.Timestamp(PIT_FROM):
-        return (f"POINT-IN-TIME - real Nifty 50 / Nifty 100 members on each date (NSE changes since 2015); "
+        return (f"POINT-IN-TIME - real Nifty 50 / Nifty 100 members on each date (NSE index changes 2000-2026); "
                 f"price data found for {cov} of members")
-    return (f"PARTLY VERIFIED - real members from Jan 2015; before that the Jan 2015 list is used (survivorship "
-            f"bias remains before 2015); price data found for {cov} of members")
+    return (f"PARTLY VERIFIED - real members from Jan 2000; before that the Jan 2000 list is used; "
+            f"price data found for {cov} of members")
 today = datetime.now(IST).date()
 
 if "paper" not in st.session_state:
@@ -1875,7 +1875,7 @@ def robustness_files(bt):
                   table(bt["reality"])]
     story += [Spacer(1, 6 * mm), Paragraph(
         "If small changes swing the result a lot, trust the strategy less. Settings are not tuned on these results. "
-        + ("Index lists are real (point-in-time) from Jan 2015; earlier years use the Jan 2015 list."
+        + ("Index lists are real (point-in-time) for every date from Jan 2000."
            if bt.get("pit") else "Results use today's index lists for the past (survivorship bias) and are not validated."),
         ss["BodyText"])]
     pb = io.BytesIO()
@@ -2013,10 +2013,12 @@ def page_backtest():
     elif pd.Timestamp(bt["start"]) >= pd.Timestamp(PIT_FROM):
         status("good", "verified", f"<b>Real index lists:</b> each month C and C+ choose only from the stocks that were "
                f"really in Nifty 50 / Nifty 100 on that date, including companies that later dropped out. "
-               f"Price data found for {pit['coverage']}% of members.")
+               f"Price data found for {pit['coverage']}% of members."
+               + (" Many old companies (merged or delisted long ago) have no free price data and could not be "
+                  "picked, so the early years are less certain." if (pit.get("coverage") or 100) < 95 else ""))
     else:
-        status("info", "warning", f"<b>Partly verified:</b> real Nifty 50 / Nifty 100 members from Jan 2015. Before 2015 "
-               f"the Jan 2015 list is used, so results before 2015 are still somewhat too high (survivorship bias). "
+        status("info", "warning", f"<b>Partly verified:</b> real Nifty 50 / Nifty 100 members from Jan 2000; "
+               f"before that the Jan 2000 list is used. "
                f"Price data found for {pit['coverage']}% of members.")
     if pit and pit.get("missing"):
         st.caption("Members with no price data on Yahoo (merged or delisted, so they could not be picked): "
@@ -2050,8 +2052,9 @@ def page_backtest():
                 "Run ID": datetime.now(IST).strftime("%Y%m%d-%H%M%S"),
                 "Yearly % means": "XIRR (money added monthly)" if add else "CAGR",
                 "Made on": datetime.now(IST).strftime("%d %b %Y, %I:%M %p"),
-                "Index lists": ("Point-in-time: real Nifty 50 / Nifty 100 members on each date from Jan 2015 "
-                                "(marketcalls/india-index-pit-universe, from NSE press releases); before that the Jan 2015 list"
+                "Index lists": ("Point-in-time: real Nifty 50 / Nifty 100 members on each date. 2015-2026 from "
+                                "marketcalls/india-index-pit-universe; 2000-2014 rebuilt from NSE index press releases "
+                                "(checked against NSE's CNX 100 list of Dec 2005 and a Nifty 50 weights dataset 2008-2014)"
                                 if pit else "Today's lists for all years"),
                 "Status": data_status(bt)}
         try:
@@ -2087,7 +2090,7 @@ def page_backtest():
                        "Missing % compares trading days found with weekdays in the range (holidays make it ~4%).")
     pick = st.selectbox("See details of", list(valid.keys()), index=len(valid) - 1)
     show_details(valid[pick], cap, nifty)
-    st.caption("Limitations: " + ("index lists are real only from Jan 2015, and merged / delisted companies missing on "
+    st.caption("Limitations: " + ("merged / delisted companies missing on "
                "Yahoo cannot be picked; " if bt.get("pit") else "today's Nifty 50 / Nifty 100 lists are used for the past "
                "(survivorship bias); ") + "Yahoo prices "
                "are adjusted for dividends and splits; orders are assumed to fill at the next open plus slippage "
@@ -2321,7 +2324,7 @@ def backtest_pdf(comp, chart, valid, info):
         od = od[["Strategy"] + [c for c in od.columns if c != "Strategy"]]
         story += [PageBreak(), Paragraph("Still open at the end", h2), table(od, 7)]
     story += [Spacer(1, 6 * mm), Paragraph(
-        "Limitations: " + ("index lists are real only from Jan 2015 and merged / delisted companies missing on Yahoo "
+        "Limitations: " + ("merged / delisted companies missing on Yahoo "
         "cannot be picked; " if (st.session_state.get("bt") or {}).get("pit") else
         "today's Nifty 50 / Nifty 100 lists are used for the past (survivorship bias); ") + "dividend- and "
         "split-adjusted Yahoo prices (free, unofficial); orders fill at the next open plus slippage (no circuit limits "
@@ -2893,7 +2896,7 @@ def page_settings():
     st.caption("With itemised charges on, 'Trading cost per side' is used only for the A / B comparison strategies.")
     st.toggle("Real index lists in backtests (point-in-time)", key="use_pit",
               help="Each month C and C+ choose only from stocks that were really in Nifty 50 / Nifty 100 on that date "
-                   "(NSE changes since Jan 2015), including companies that later dropped out. This removes most of the "
+                   "(NSE index changes from 2000), including companies that later dropped out. This removes most of the "
                    "survivorship bias. Off = today's lists for all past years (results look too good).")
 
     with st.expander("Breakout strategies A / B (comparison only)"):
